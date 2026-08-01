@@ -1,0 +1,8 @@
+# Pinned to what was current in mid-2026. Loosen if you hit resolver conflicts.
+mediapipe>=0.10.14
+opencv-python>=4.9
+numpy>=1.26,<3
+
+# Optional. Without it the app runs silently instead of crashing.
+# Plays 16-bit PCM .wav only -- convert anything else with ffmpeg first.
+simpleaudio>=1.0.4

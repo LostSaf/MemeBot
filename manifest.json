@@ -1,0 +1,91 @@
+{
+  "_comment": [
+    "Each entry: id, label, image (relative to library/), sound (relative to library/).",
+    "allow_mirror=false for poses where handedness is part of the joke.",
+    "threshold overrides the global default for one pose only; use it sparingly,",
+    "and only after `indexer.py check` shows you a genuine reason.",
+    "Any entry with no image still works -- you get the label card and the sound."
+  ],
+  "poses": [
+    {
+      "id": "t_pose",
+      "label": "T-Pose",
+      "image": "images/t_pose.jpg",
+      "sound": "sounds/t_pose.wav",
+      "allow_mirror": true,
+      "_signature": "both arms straight out laterally; forearm and upperarm both ~+-1.0 on the lateral axis"
+    },
+    {
+      "id": "arms_up",
+      "label": "Arms Raised",
+      "image": "images/arms_up.jpg",
+      "sound": "sounds/arms_up.wav",
+      "allow_mirror": true,
+      "_signature": "both arms straight up; all four arm bones point along +axial. Maximally distant from t_pose."
+    },
+    {
+      "id": "thinker",
+      "label": "Thinking",
+      "image": "images/thinker.jpg",
+      "sound": "sounds/thinker.wav",
+      "allow_mirror": true,
+      "_signature": "one upperarm hangs down, forearm folds up across the chest to the chin; other arm relaxed"
+    },
+    {
+      "id": "arms_crossed",
+      "label": "Arms Crossed",
+      "image": "images/arms_crossed.jpg",
+      "sound": "sounds/arms_crossed.wav",
+      "allow_mirror": true,
+      "_signature": "both upperarms down-and-in, both forearms horizontal crossing the torso -- opposite lateral signs from hands_on_hips"
+    },
+    {
+      "id": "hands_on_hips",
+      "label": "Hands On Hips",
+      "image": "images/hands_on_hips.jpg",
+      "sound": "sounds/hands_on_hips.wav",
+      "allow_mirror": true,
+      "_signature": "upperarms angle out, forearms angle back down to the waist. Closest neighbour is arms_crossed -- check the matrix."
+    },
+    {
+      "id": "flex",
+      "label": "Double Biceps",
+      "image": "images/flex.jpg",
+      "sound": "sounds/flex.wav",
+      "allow_mirror": true,
+      "_signature": "upperarms horizontal out, forearms vertical up. Distinct from t_pose only in the forearms -- keep elbows sharp."
+    },
+    {
+      "id": "bolt",
+      "label": "Bolt Point",
+      "image": "images/bolt.jpg",
+      "sound": "sounds/bolt.wav",
+      "allow_mirror": false,
+      "_signature": "one arm extended up-and-out at ~45deg, the other tucked low across the body. Asymmetric -- mirror off so left and right versions read as different."
+    },
+    {
+      "id": "facepalm",
+      "label": "Facepalm",
+      "image": "images/facepalm.jpg",
+      "sound": "sounds/facepalm.wav",
+      "allow_mirror": true,
+      "_signature": "one forearm folded up to the face, head bone tilted forward; other arm down"
+    },
+    {
+      "id": "point_forward",
+      "label": "Pointing At You",
+      "image": "images/point_forward.jpg",
+      "sound": "sounds/point_forward.wav",
+      "allow_mirror": true,
+      "_signature": "arm extended toward the camera. WARNING: heavily foreshortened, so the 2D bone shrinks toward zero length and posefeat drops it. Record this one from webcam rather than an image, and expect it to be the weakest match in the set."
+    },
+    {
+      "id": "salute",
+      "label": "Salute",
+      "image": "images/salute.jpg",
+      "sound": "sounds/salute.wav",
+      "allow_mirror": true,
+      "_signature": "one forearm up to the temple, upperarm out laterally; other arm at the side"
+    }
+  ]
+}
