@@ -12,12 +12,25 @@ curl -L -o models/pose_landmarker_full.task \
   https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
 
 python test_separability.py          # validates the math, needs nothing else
+python indexer.py seed               # starter index from built-in stick figures
+python make_sounds.py                # placeholder chime per pose
 python indexer.py record --id t_pose # add poses from your webcam
 python app.py                        # run it
 ```
 
 `lite` is for the live loop, `full` for indexing still images — indexing is
 offline so you can afford the slower, more accurate model there.
+
+`seed` gets the app running before you've recorded anything, using the same
+idealized skeletons the separability test uses. They're stick figures, not real
+bodies, so matches will be looser than recorded ones. `record` replaces a
+seeded entry, and `seed` never overwrites a recorded one unless you pass
+`--force`. `make_sounds.py` likewise only fills in missing `.wav` files.
+
+**Windows:** use Python 3.12 in a venv (`py -3.12 -m venv .venv`, then
+`.venv\Scripts\activate`). `simpleaudio` is skipped there because it has no
+prebuilt wheel and needs the MSVC build tools. The app falls back to the
+standard library's `winsound`, which plays one sound at a time.
 
 ---
 
@@ -32,26 +45,49 @@ far from the camera. Joint angles are the standard answer and they're close, but
 a scalar angle per joint throws away which way the limb points once you're in 3D
 projection, and elbow angle alone can't tell a raised arm from a lowered one.
 
-What's in `posefeat.py` is the unit **direction vector** of each limb segment,
-expressed in a torso-aligned frame (origin at hip midpoint, up-axis along
-hips→shoulders). That's translation-, scale-, and rotation-invariant, and
-invariant to limb length — your proportions versus the meme subject's stop
-mattering. Mirror invariance is a second scoring pass with left/right swapped
-and the lateral axis negated, so you don't have to pose left-handed.
+What's in `posefeat.py` is the unit **3D direction vector** of each limb
+segment, taken from MediaPipe's `pose_world_landmarks` (the same model's
+metric 3D skeleton, in metres, hip-centred) and expressed in a body-aligned
+frame: up along hips→shoulders, lateral along the hip and shoulder lines,
+forward toward the face. That's invariant to translation, scale, limb length
+and camera viewpoint — your proportions versus the meme subject's stop
+mattering, and so does the camera being off to one side. The forward axis takes
+its sign from the nose rather than a cross product, so it means the same thing
+whether or not the image was mirrored (the webcam is; meme photos aren't).
+Mirror invariance is a second scoring pass with left/right swapped and the
+lateral axis negated, so you don't have to pose left-handed.
 
-One thing MediaPipe will silently do to you: it normalizes x and y to 0..1
-**independently**, so on a 16:9 frame the x axis is compressed by 1.78x relative
-to y. Every angle you compute is wrong until you multiply x back by the aspect
-ratio — and wrong by a *different* amount for your 16:9 webcam than for a 4:5
-meme screenshot. `landmarks_to_arrays` handles it.
+The first version was 2D, from the normalized image landmarks. Two things were
+wrong with that. MediaPipe normalizes x and y **independently**, so every angle
+needed an aspect-ratio correction that differed between a 16:9 webcam and a 4:5
+meme. More importantly, a limb pointed at the camera shrinks to nothing in 2D,
+so `point_forward` was unusable and anything shot from an angle was distorted.
+On the same stick figures and stress conditions, 2D missed 50 of 1200 trials
+(39 of them from camera angle) and 3D misses 8, none from angle.
 
-**Bone directions alone are not enough, and the test proved it.** Thinking-man,
-facepalm and salute have nearly identical joint angles — the difference is
-entirely *where the hand lands* (chin, eyes, temple), which a direction vector
-cannot see. In the first version, salute and thinker scored 0.107 apart, deep
-inside the confusable band. So each feature also carries **anchors**: the
-position of each wrist relative to the head, in torso-length units. That
-recovers the distinction and pushed salute/thinker to 0.848.
+**Bone directions alone are not enough.** Thinking-man, facepalm and salute have
+nearly identical arm directions — the difference is *where the hand lands*
+(chin, eyes, temple). So each feature also carries:
+
+- **anchors** — each hand's position relative to its own shoulder, in arm
+  lengths. Measuring from the shoulder in arm units makes proportions cancel;
+  measuring from the head in torso units (the first version) let short arms on
+  a long torso put relaxed hands where hands-on-hips would be.
+- **contacts** — how close each hand's knuckles are to the eyes and to the
+  mouth, as a soft 0..1 proximity that saturates near the face. A linear
+  distance barely tells "fist under chin" from "palm over eyes" (~8 cm apart);
+  a proximity does. Contacts are weighted by how close the hand is in either
+  pose, so they cost nothing for poses where the hands are nowhere near the face.
+
+That took thinker/facepalm from 0.131 apart (deep in the confusable band) to
+0.330, which the margin rule can now separate.
+
+**A hidden `neutral` pose.** Arms relaxed at your sides is only ~0.33 from
+hands-on-hips, so idling would keep triggering it. Rather than lower the
+threshold for everything, `neutral` is a real library entry marked
+`"hidden": true`: standing there matches it, and the app treats that match as
+"no meme". Record your own (`indexer.py record --id neutral`) first. It's the
+entry that benefits most from being your body rather than a stick figure.
 
 **Weighted RMS, not weighted mean.** A mean divides one badly-wrong limb by the
 total weight of nine bones, and a 70° shoulder error came out as 0.107 — nothing.
@@ -64,17 +100,24 @@ the arm signal.
 
 ## Design questions, answered
 
-**Similarity metric and threshold.** Weighted RMS over per-bone cosine distance
-plus per-hand euclidean distance. Both defaults come from measurement, not
-intuition — `test_separability.py` perturbs each pose with landmark noise and
-±18% limb-length / ±12% torso-length changes and reports:
+**Similarity metric and threshold.** Weighted RMS over per-bone cosine distance,
+per-hand anchor distance, and face-contact difference. Both defaults come from
+measurement, not intuition. `test_separability.py` perturbs each pose with
+landmark noise (doubled in depth, MediaPipe's weakest axis), ±15% arm and ±12%
+torso length, the camera 30° to the side or 20° above, and mirrored
+handedness, 20 trials each, and reports:
 
 ```
-worst self-distance:  0.229  -> THRESHOLD must exceed this
-smallest margin:      0.015  -> MARGIN must be under this
+mismatches: 9/1540  (light noise: 0)
+self-distance  p95 0.258   p99 0.381  -> THRESHOLD must exceed this
+margin  p1 0.051   p5 0.157  -> MARGIN must be under this
 ```
 
-Hence `DEFAULT_THRESHOLD = 0.35` (headroom over 0.229) and `MARGIN = 0.05`.
+Hence `DEFAULT_THRESHOLD = 0.40` and `MARGIN = 0.05`. Sweeping the threshold:
+at 0.40 the right meme is shown on ~98% of single frames, standing still
+triggers nothing, and above 0.40 unlisted poses (a one-handed wave) start
+triggering memes. The test passes if light noise has zero misses and the
+overall miss rate is at most 1%.
 
 **The no-match state you asked for** is enforced two ways. A candidate is
 rejected if its distance exceeds the threshold, *and* separately if it fails to
@@ -115,17 +158,22 @@ matrix and flags anything under 0.30. This is the whole game: a library of poses
 that are individually great but mutually confusable will flicker, and you'll
 blame the debouncing when the real problem is the library.
 
-Two known-difficult seeds in the shipped manifest:
+Still the closest pairs in the shipped manifest:
 
-- **thinker and facepalm sit 0.131 apart** even with anchors. That's a real
-  physical similarity, not a metric failure — chin and eyes are a few centimetres
-  apart. Pick one, or keep both and accept that the margin rule will sometimes
-  correctly refuse to choose.
-- **point_forward is pointed at the camera**, so the arm is foreshortened to
-  almost zero 2D length and `extract_feature` drops those bones as meaningless.
-  Record it rather than indexing it, and expect it to be the weakest entry. The
-  principled fix is switching to `pose_world_landmarks` (metric 3D) for that pose
-  class; I left the pipeline 2D because 2D matches how memes are framed.
+- **thinker / facepalm, 0.330 apart.** Separable now, but it's still the pair
+  that misses most under heavy noise, and it depends on MediaPipe placing the
+  knuckles accurately near your face. If they trade places on your webcam,
+  record both, and run `check`.
+- **neutral / hands_on_hips, 0.331 apart.** Record your own `neutral` so that
+  it reflects how *you* stand.
+- **A hand resting on your chest reads as thinker.** It's the same arm shape
+  with the hand a few centimetres lower, and the stress test triggers it almost
+  every time. Expect it, or give thinker a lower per-pose `threshold` in the
+  manifest if it bothers you.
+- **Depth is estimated, not measured.** A single camera can't see depth, and
+  MediaPipe's z is a learned guess, accurate to a few centimetres at best. That
+  is enough for limb directions, and why `point_forward` works now, but it's
+  the first thing to suspect if a pose that differs mainly in depth is flaky.
 
 ---
 

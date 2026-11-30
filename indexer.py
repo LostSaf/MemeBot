@@ -13,6 +13,10 @@ Modes
       the most reliable way to add a pose: it never fails, and it captures the
       pose the way *your* body and *your* camera actually see it.
 
+  python indexer.py seed
+      Fill the index from built-in synthetic skeletons so the app runs right
+      away, before you have recorded anything. Replace them with `record`.
+
   python indexer.py check
       Print the pairwise distance matrix for everything in the index. Any pair
       closer than ~0.15 will be confusable at runtime -- fix it before you
@@ -84,10 +88,49 @@ def save_manifest(m):
 
 
 def load_index():
+    fresh = {"version": pf.FEATURE_VERSION, "entries": []}
     if not os.path.exists(INDEX):
-        return {"version": 1, "entries": []}
+        return fresh
     with open(INDEX) as f:
-        return json.load(f)
+        idx = json.load(f)
+    old = idx.get("version", 1)
+    if old != pf.FEATURE_VERSION:
+        backup = os.path.join(LIB, f"index.v{old}.json")
+        os.replace(INDEX, backup)
+        print(f"index.json used feature version {old}; this code uses "
+              f"{pf.FEATURE_VERSION}. Moved it to {os.path.basename(backup)} and "
+              "started fresh -- re-record or re-seed your poses.")
+        return fresh
+    return idx
+
+
+def make_entry(item, feat, source, prev=None):
+    prev = prev or {}
+    return {
+        "id": item["id"],
+        "label": item.get("label", item["id"]),
+        "image": item.get("image", prev.get("image")),
+        "sound": item.get("sound", prev.get("sound")),
+        "allow_mirror": bool(item.get("allow_mirror", True)),
+        "hidden": bool(item.get("hidden", False)),
+        "threshold": item.get("threshold"),
+        "feat": pf.feature_to_json(feat),
+        "source": source,
+    }
+
+
+def feature_from_result(res):
+    """First detected person -> (feature, evidence) or (None, reason)."""
+    if not res.pose_landmarks or not res.pose_world_landmarks:
+        return None, "no pose detected"
+    xyz, vis = pf.landmarks_to_arrays(res.pose_world_landmarks[0], res.pose_landmarks[0])
+    feat, ok = pf.extract_feature(xyz, vis)
+    if not ok:
+        return None, "degenerate torso"
+    eff = pf.feature_evidence(feat)
+    if eff < pf.MIN_TOTAL_WEIGHT:
+        return None, f"too little visible (evidence {eff:.2f})"
+    return feat, eff
 
 
 def save_index(idx):
@@ -122,33 +165,13 @@ def cmd_build(args):
         if bgr is None:
             print(f"  {pid:16s} unreadable image")
             continue
-        h, w = bgr.shape[:2]
-        res = landmarker.detect(to_mp_image(bgr))
-        if not res.pose_landmarks:
-            print(f"  {pid:16s} NO POSE DETECTED -- record it from webcam instead")
+        feat, info = feature_from_result(landmarker.detect(to_mp_image(bgr)))
+        if feat is None:
+            print(f"  {pid:16s} {info} -- skipped (record it from webcam instead)")
             continue
 
-        xy, vis = pf.landmarks_to_arrays(res.pose_landmarks[0], w / h)
-        feat, ok = pf.extract_feature(xy, vis)
-        if not ok:
-            print(f"  {pid:16s} degenerate torso -- skipped")
-            continue
-        eff = pf.feature_evidence(feat)
-        if eff < pf.MIN_TOTAL_WEIGHT:
-            print(f"  {pid:16s} too little visible (evidence {eff:.2f}) -- skipped")
-            continue
-
-        by_id[pid] = {
-            "id": pid,
-            "label": item.get("label", pid),
-            "image": img_rel,
-            "sound": item.get("sound"),
-            "allow_mirror": bool(item.get("allow_mirror", True)),
-            "threshold": item.get("threshold"),
-            "feat": pf.feature_to_json(feat),
-            "source": "image",
-        }
-        print(f"  {pid:16s} ok (eff weight {eff:.2f})")
+        by_id[pid] = make_entry(item, feat, "image")
+        print(f"  {pid:16s} ok (eff weight {info:.2f})")
 
     index["entries"] = list(by_id.values())
     save_index(index)
@@ -180,7 +203,6 @@ def cmd_record(args):
         if not ok:
             continue
         bgr = cv2.flip(bgr, 1)
-        h, w = bgr.shape[:2]
         frame_i += 1
         res = landmarker.detect_for_video(to_mp_image(bgr), int((time.time() - t0) * 1000))
 
@@ -192,9 +214,8 @@ def cmd_record(args):
             cv2.putText(vis_frame, f"{remaining:0.1f}", (30, 90),
                         cv2.FONT_HERSHEY_SIMPLEX, 2.5, (0, 220, 255), 4)
         elif res.pose_landmarks:
-            xy, vis = pf.landmarks_to_arrays(res.pose_landmarks[0], w / h)
-            f, ok2 = pf.extract_feature(xy, vis)
-            if ok2 and pf.feature_evidence(f) >= pf.MIN_TOTAL_WEIGHT:
+            f, _ = feature_from_result(res)
+            if f is not None:
                 feats.append(f)
             cv2.putText(vis_frame, f"capturing {len(feats)}/20", (30, 60),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 0), 2)
@@ -211,17 +232,43 @@ def cmd_record(args):
     feat = pf.average_features(feats)
     index = load_index()
     by_id = {e["id"]: e for e in index["entries"]}
-    prev = by_id.get(args.id, {})
-    by_id[args.id] = {
-        "id": args.id,
-        "label": item.get("label", args.id),
-        "image": item.get("image", prev.get("image")),
-        "sound": item.get("sound", prev.get("sound")),
-        "allow_mirror": bool(item.get("allow_mirror", True)),
-        "threshold": item.get("threshold"),
-        "feat": pf.feature_to_json(feat),
-        "source": "webcam",
-    }
+    by_id[args.id] = make_entry(item, feat, "webcam", by_id.get(args.id))
+    index["entries"] = list(by_id.values())
+    save_index(index)
+    cmd_check(args)
+
+
+# -------------------------------------------------------------------- seed
+def cmd_seed(args):
+    """
+    Fill the index from the synthetic skeletons in test_separability.py, so the
+    app runs before you have recorded or sourced anything. These are idealized
+    stick figures, not real bodies: treat them as a starting point and replace
+    each one with `record` as you go. Recorded or image-built entries are left
+    alone unless --force is given.
+    """
+    import test_separability as ts
+
+    manifest = load_manifest()
+    items = {p["id"]: p for p in manifest["poses"]}
+    index = load_index()
+    by_id = {e["id"]: e for e in index["entries"]}
+
+    for pid, xy in ts.POSES.items():
+        prev = by_id.get(pid)
+        if prev and prev.get("source") != "synthetic" and not args.force:
+            print(f"  {pid:16s} kept existing {prev.get('source')} entry")
+            continue
+        item = items.get(pid, {"id": pid, "label": pid,
+                               "allow_mirror": pid not in ts.NO_MIRROR})
+        by_id[pid] = make_entry(item, ts.feat_of(xy), "synthetic")
+        print(f"  {pid:16s} seeded")
+
+    missing = [p for p in items if p not in by_id]
+    for pid in missing:
+        print(f"  {pid:16s} no synthetic skeleton -- record it: "
+              f"python indexer.py record --id {pid}")
+
     index["entries"] = list(by_id.values())
     save_index(index)
     cmd_check(args)
@@ -271,6 +318,10 @@ def main():
     r.add_argument("--id", required=True)
     r.add_argument("--camera", type=int, default=0)
     r.add_argument("--delay", type=float, default=4.0)
+
+    s = sub.add_parser("seed"); s.set_defaults(fn=cmd_seed)
+    s.add_argument("--force", action="store_true",
+                   help="overwrite recorded/image entries too")
 
     c = sub.add_parser("check"); c.set_defaults(fn=cmd_check)
 

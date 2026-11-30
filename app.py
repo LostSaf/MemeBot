@@ -42,12 +42,14 @@ INDEX = os.path.join(LIB, "index.json")
 MODEL = os.path.join(HERE, "models", "pose_landmarker_lite.task")
 
 # ------------------------------------------------------------------ tuning
-# Both defaults come from test_separability.py, not from guessing:
-# worst self-distance under noise+proportion change was 0.229, so the accept
-# threshold sits above it with headroom. Smallest winning margin was 0.015
-# (thinker vs facepalm), so MARGIN below is deliberately tighter than that pair
-# -- see README for why you probably want only one of those two in the library.
-DEFAULT_THRESHOLD = 0.35   # accept a match below this distance
+# Both defaults come from sweeping test_separability.py's conditions (noise,
+# proportions, camera angle, mirroring), not from guessing. At 0.40 / 0.05 the
+# right meme is shown on ~98% of single frames with 3 wrong in 1400, standing
+# still triggers nothing, and the vote below smooths out the rest. Raising the
+# threshold past 0.40 starts
+# letting unlisted poses (a one-handed wave) trigger memes. Standing still is
+# handled by the hidden `neutral` pose, not by the threshold.
+DEFAULT_THRESHOLD = 0.40   # accept a match below this distance
 MARGIN = 0.05              # winner must beat runner-up by this much
 VOTE_WINDOW = 5            # frames of history considered
 VOTE_NEEDED = 3            # ...of which this many must agree
@@ -58,35 +60,53 @@ PANEL_W = 640              # each half of the split view
 
 # ------------------------------------------------------------------- audio
 class Audio:
-    """simpleaudio if available, else a silent no-op. Never blocks the loop."""
+    """
+    simpleaudio if available, else winsound on Windows, else a silent no-op.
+    Never blocks the loop.
+
+    winsound plays one sound at a time (a new one cuts off the previous), which
+    is fine here: matches are debounced and a fresh match should win anyway.
+    """
 
     def __init__(self):
-        self.ok = False
+        self.backend = None
         self.buffers = {}
         try:
             import simpleaudio  # noqa
             self.sa = simpleaudio
-            self.ok = True
+            self.backend = "simpleaudio"
         except Exception:
-            print("[audio] simpleaudio not installed -- running silent")
+            try:
+                import winsound  # noqa
+                self.ws = winsound
+                self.backend = "winsound"
+            except Exception:
+                print("[audio] no audio backend (pip install simpleaudio) -- running silent")
 
     def load(self, path):
-        if not self.ok or not path or not os.path.exists(path):
+        if self.backend is None or not path or not os.path.exists(path):
             return None
         try:
-            wav = self.sa.WaveObject.from_wave_file(path)
-            self.buffers[path] = wav
-            return wav
+            if self.backend == "simpleaudio":
+                obj = self.sa.WaveObject.from_wave_file(path)
+            else:
+                obj = path   # winsound plays straight from the file
+            self.buffers[path] = obj
+            return obj
         except Exception as e:
             print(f"[audio] cannot load {path}: {e}")
             return None
 
     def play(self, path):
-        wav = self.buffers.get(path)
-        if wav is None:
+        obj = self.buffers.get(path)
+        if obj is None:
             return
         try:
-            wav.play()          # returns immediately
+            if self.backend == "simpleaudio":
+                obj.play()          # returns immediately
+            else:
+                self.ws.PlaySound(obj, self.ws.SND_FILENAME | self.ws.SND_ASYNC
+                                  | self.ws.SND_NODEFAULT)
         except Exception:
             pass
 
@@ -160,6 +180,8 @@ class Matcher:
             return None, d0
         if (d1 - d0) < self.margin:
             return None, d0        # two memes tied -- refuse rather than guess
+        if self.entries[i0].get("hidden"):
+            return None, d0        # confidently "just standing there"
         return i0, d0
 
     def update(self, feat):
@@ -245,6 +267,9 @@ def main():
         sys.exit("No library/index.json -- run `python indexer.py build` first.")
     with open(INDEX) as f:
         index = json.load(f)
+    if index.get("version", 1) != pf.FEATURE_VERSION:
+        sys.exit("library/index.json is from an older feature version (2D). "
+                 "Run `python indexer.py seed` and re-record your poses.")
     entries = index["entries"]
     if not entries:
         sys.exit("Index is empty.")
@@ -295,7 +320,6 @@ def main():
         last_seq = seq
 
         frame = cv2.flip(frame, 1)          # mirror: you move right, image right
-        h, w = frame.shape[:2]
 
         res = landmarker.detect_for_video(
             mp.Image(image_format=mp.ImageFormat.SRGB,
@@ -304,9 +328,10 @@ def main():
         )
 
         feat = None
-        if res.pose_landmarks:
-            xy, vis = pf.landmarks_to_arrays(res.pose_landmarks[0], w / h)
-            f, ok = pf.extract_feature(xy, vis)
+        if res.pose_landmarks and res.pose_world_landmarks:
+            xyz, vis = pf.landmarks_to_arrays(res.pose_world_landmarks[0],
+                                              res.pose_landmarks[0])
+            f, ok = pf.extract_feature(xyz, vis)
             if ok and pf.feature_evidence(f) >= pf.MIN_TOTAL_WEIGHT:
                 feat = f
 

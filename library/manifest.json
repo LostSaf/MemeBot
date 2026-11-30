@@ -2,11 +2,19 @@
   "_comment": [
     "Each entry: id, label, image (relative to library/), sound (relative to library/).",
     "allow_mirror=false for poses where handedness is part of the joke.",
+    "hidden=true marks a 'no meme' pose: it can win a match, but the app treats the win as no match.",
     "threshold overrides the global default for one pose only; use it sparingly,",
     "and only after `indexer.py check` shows you a genuine reason.",
     "Any entry with no image still works -- you get the label card and the sound."
   ],
   "poses": [
+    {
+      "id": "neutral",
+      "label": "(standing)",
+      "hidden": true,
+      "allow_mirror": true,
+      "_signature": "arms relaxed at the sides. Hidden: never shown, never plays a sound. It exists so that just standing there wins a match against *something* that means 'no meme' -- relaxed arms are otherwise only ~0.28 from hands_on_hips. Record your own with `indexer.py record --id neutral`."
+    },
     {
       "id": "t_pose",
       "label": "T-Pose",

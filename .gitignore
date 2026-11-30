@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 # downloaded MediaPipe models (see README)
 models/*.task
+.venv/

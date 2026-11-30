@@ -5,4 +5,6 @@ numpy>=1.26,<3
 
 # Optional. Without it the app runs silently instead of crashing.
 # Plays 16-bit PCM .wav only -- convert anything else with ffmpeg first.
-simpleaudio>=1.0.4
+# Skipped on Windows: it has no prebuilt wheels there and needs MSVC to build,
+# and the app uses the standard library's winsound instead.
+simpleaudio>=1.0.4; sys_platform != "win32"
