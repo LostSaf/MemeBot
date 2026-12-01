@@ -1,25 +1,57 @@
 # meme mirror
 
-Webcam in, meme out. Hold a pose, the matching meme appears beside you with a
-sound effect.
+Webcam in, meme out. Strike a pose, pull a face or make a hand sign, and the
+matching meme appears beside you with a sound effect.
 
 ```
 pip install -r requirements.txt
 mkdir -p models
-curl -L -o models/pose_landmarker_lite.task \
-  https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
-curl -L -o models/pose_landmarker_full.task \
-  https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+M=https://storage.googleapis.com/mediapipe-models
+curl -L -o models/pose_landmarker_lite.task $M/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+curl -L -o models/pose_landmarker_full.task $M/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+curl -L -o models/face_landmarker.task      $M/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
+curl -L -o models/hand_landmarker.task      $M/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
 
 python test_separability.py          # validates the math, needs nothing else
-python indexer.py seed               # starter index from built-in stick figures
-python make_sounds.py                # placeholder chime per pose
-python indexer.py record --id t_pose # add poses from your webcam
+python indexer.py seed               # starter index: stick figures + set expressions
+python indexer.py import library/collection --csv library/collection/Index.csv
+python make_sounds.py                # a chime per meme
+python indexer.py record-all         # record every pose as *you* do it
 python app.py                        # run it
 ```
 
-`lite` is for the live loop, `full` for indexing still images — indexing is
-offline so you can afford the slower, more accurate model there.
+Three MediaPipe models run on every frame: **pose** (33 body points, in 3D),
+**face** (478 points plus 52 expression scores — jaw open, smile, brow raise,
+wink, side-eye…) and **hands** (21 points per hand, reduced to which fingers
+are out, thumb up/down, palm facing, pinch). Each meme says what it's about
+with `"use"`: `body`, `face`, `hands` or a mix. A face meme matches on your
+expression; a body meme ignores your face, so a smile never spoils a T-pose.
+Pose `lite` runs live and `full` indexes still images. Face and hands add
+about 17 ms a frame; `app.py --body-only` skips them.
+
+**Face calibration.** Expression scores are pitched differently for every
+face — on one real webcam session, a relaxed face read its brows as ~0.6
+"raised" — so a resting face can half-match brow-raising memes. Recording
+`neutral` saves your resting scores as a baseline (so does
+`indexer.py calibrate`, or pressing `c` in the app with a relaxed face), and
+from then on only *changes* from your resting face count. Replaying that
+session, calibration cut single-frame face-meme false alarms on resting frames
+from 6.2% to 2.4%. Recordings keep raw scores and are calibrated at load, so
+recalibrating never leaves them stale; meme images are other people's faces
+and are left as they are.
+
+The window shows your camera with every detected point (green body joints,
+red when out of frame; white face mesh; orange/blue hands), a 3D view of you
+against the closest meme, and bars comparing your expression and fingers with
+that meme's.
+
+**Importing a folder of memes** (`indexer.py import`): every image is run
+through all three models and becomes an entry that matches on whatever was
+found. Faces only count when they show a real expression, since a calm face
+would match everyone. Images with nothing usable (cartoons, animals, text)
+are still added, and work as soon as you `record` a pose for them. Keep meme
+images out of git (`library/collection/` is ignored): they're other people's
+pictures.
 
 `seed` gets the app running before you've recorded anything, using the same
 idealized skeletons the separability test uses. They're stick figures, not real

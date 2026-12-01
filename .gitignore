@@ -3,3 +3,5 @@ __pycache__/
 # downloaded MediaPipe models (see README)
 models/*.task
 .venv/
+logs/
+library/collection/

@@ -1,6 +1,8 @@
 {
   "_comment": [
     "Each entry: id, label, image (relative to library/), sound (relative to library/).",
+    "hint is the one-line instruction shown on screen by `indexer.py record-all`.",
+    "use = what the meme is about: any of body, face, hands (default body). Face and hands only count when listed, so your expression never gets in the way of a body pose.",
     "allow_mirror=false for poses where handedness is part of the joke.",
     "hidden=true marks a 'no meme' pose: it can win a match, but the app treats the win as no match.",
     "threshold overrides the global default for one pose only; use it sparingly,",
@@ -11,13 +13,19 @@
     {
       "id": "neutral",
       "label": "(standing)",
+      "hint": "Stand or sit relaxed, arms at your sides, resting face",
       "hidden": true,
       "allow_mirror": true,
-      "_signature": "arms relaxed at the sides. Hidden: never shown, never plays a sound. It exists so that just standing there wins a match against *something* that means 'no meme' -- relaxed arms are otherwise only ~0.28 from hands_on_hips. Record your own with `indexer.py record --id neutral`."
+      "_signature": "arms relaxed at the sides. Hidden: never shown, never plays a sound. It exists so that just standing there wins a match against *something* that means 'no meme' -- relaxed arms are otherwise only ~0.28 from hands_on_hips. Record your own with `indexer.py record --id neutral`.",
+      "use": [
+        "body",
+        "face"
+      ]
     },
     {
       "id": "t_pose",
       "label": "T-Pose",
+      "hint": "Both arms straight out to the sides, level with your shoulders",
       "image": "images/t_pose.jpg",
       "sound": "sounds/t_pose.wav",
       "allow_mirror": true,
@@ -26,6 +34,7 @@
     {
       "id": "arms_up",
       "label": "Arms Raised",
+      "hint": "Both arms straight up above your head",
       "image": "images/arms_up.jpg",
       "sound": "sounds/arms_up.wav",
       "allow_mirror": true,
@@ -34,6 +43,7 @@
     {
       "id": "thinker",
       "label": "Thinking",
+      "hint": "Rest your chin on one fist, other arm relaxed",
       "image": "images/thinker.jpg",
       "sound": "sounds/thinker.wav",
       "allow_mirror": true,
@@ -42,6 +52,7 @@
     {
       "id": "arms_crossed",
       "label": "Arms Crossed",
+      "hint": "Fold your arms across your chest",
       "image": "images/arms_crossed.jpg",
       "sound": "sounds/arms_crossed.wav",
       "allow_mirror": true,
@@ -50,6 +61,7 @@
     {
       "id": "hands_on_hips",
       "label": "Hands On Hips",
+      "hint": "Both hands on your hips, elbows out",
       "image": "images/hands_on_hips.jpg",
       "sound": "sounds/hands_on_hips.wav",
       "allow_mirror": true,
@@ -58,6 +70,7 @@
     {
       "id": "flex",
       "label": "Double Biceps",
+      "hint": "Double biceps: upper arms out to the sides, forearms straight up",
       "image": "images/flex.jpg",
       "sound": "sounds/flex.wav",
       "allow_mirror": true,
@@ -66,6 +79,7 @@
     {
       "id": "bolt",
       "label": "Bolt Point",
+      "hint": "One arm up and out at 45 degrees, the other tucked low across your body",
       "image": "images/bolt.jpg",
       "sound": "sounds/bolt.wav",
       "allow_mirror": false,
@@ -74,6 +88,7 @@
     {
       "id": "facepalm",
       "label": "Facepalm",
+      "hint": "Palm over your eyes, head tipped forward, other arm down",
       "image": "images/facepalm.jpg",
       "sound": "sounds/facepalm.wav",
       "allow_mirror": true,
@@ -82,18 +97,725 @@
     {
       "id": "point_forward",
       "label": "Pointing At You",
+      "hint": "Point straight at the camera with one arm",
       "image": "images/point_forward.jpg",
       "sound": "sounds/point_forward.wav",
       "allow_mirror": true,
-      "_signature": "arm extended toward the camera. WARNING: heavily foreshortened, so the 2D bone shrinks toward zero length and posefeat drops it. Record this one from webcam rather than an image, and expect it to be the weakest match in the set."
+      "_signature": "arm extended toward the camera. Only separable because the matcher works in 3D (in 2D the arm shrinks to nothing). Depth is MediaPipe's estimate, so record it rather than indexing it from an image."
     },
     {
       "id": "salute",
       "label": "Salute",
+      "hint": "Fingertips to your temple, elbow out to the side",
       "image": "images/salute.jpg",
       "sound": "sounds/salute.wav",
       "allow_mirror": true,
       "_signature": "one forearm up to the temple, upperarm out laterally; other arm at the side"
+    },
+    {
+      "id": "shocked",
+      "label": "Shocked",
+      "hint": "Mouth wide open, eyebrows up, eyes wide",
+      "use": [
+        "face"
+      ],
+      "image": "images/shocked.jpg",
+      "sound": "sounds/shocked.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "side_eye",
+      "label": "Side Eye",
+      "hint": "Look hard to one side without turning your head",
+      "use": [
+        "face"
+      ],
+      "image": "images/side_eye.jpg",
+      "sound": "sounds/side_eye.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "smirk",
+      "label": "Smirk",
+      "hint": "One-sided smile",
+      "use": [
+        "face"
+      ],
+      "image": "images/smirk.jpg",
+      "sound": "sounds/smirk.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "wink",
+      "label": "Wink",
+      "hint": "Close one eye, little smile",
+      "use": [
+        "face"
+      ],
+      "image": "images/wink.jpg",
+      "sound": "sounds/wink.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "big_grin",
+      "label": "Big Grin",
+      "hint": "Biggest smile you've got",
+      "use": [
+        "face"
+      ],
+      "image": "images/big_grin.jpg",
+      "sound": "sounds/big_grin.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "disgust",
+      "label": "Disgusted",
+      "hint": "Wrinkle your nose, curl your upper lip",
+      "use": [
+        "face"
+      ],
+      "image": "images/disgust.jpg",
+      "sound": "sounds/disgust.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "duck_face",
+      "label": "Duck Face",
+      "hint": "Push your lips out",
+      "use": [
+        "face"
+      ],
+      "image": "images/duck_face.jpg",
+      "sound": "sounds/duck_face.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "angry",
+      "label": "Angry",
+      "hint": "Frown hard, press your lips together",
+      "use": [
+        "face"
+      ],
+      "image": "images/angry.jpg",
+      "sound": "sounds/angry.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "sad",
+      "label": "Sad",
+      "hint": "Turn your mouth down, eyebrows up in the middle",
+      "use": [
+        "face"
+      ],
+      "image": "images/sad.jpg",
+      "sound": "sounds/sad.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "puffed_cheeks",
+      "label": "Puffed Cheeks",
+      "hint": "Fill your cheeks with air",
+      "use": [
+        "face"
+      ],
+      "image": "images/puffed_cheeks.jpg",
+      "sound": "sounds/puffed_cheeks.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "thumbs_up",
+      "label": "Thumbs Up",
+      "hint": "One thumbs up in front of your chest",
+      "use": [
+        "hands"
+      ],
+      "image": "images/thumbs_up.jpg",
+      "sound": "sounds/thumbs_up.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "thumbs_down",
+      "label": "Thumbs Down",
+      "hint": "One thumbs down in front of your chest",
+      "use": [
+        "hands"
+      ],
+      "image": "images/thumbs_down.jpg",
+      "sound": "sounds/thumbs_down.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "peace",
+      "label": "Peace Sign",
+      "hint": "Index and middle finger up, palm to the camera",
+      "use": [
+        "hands"
+      ],
+      "image": "images/peace.jpg",
+      "sound": "sounds/peace.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "ok_hand",
+      "label": "OK",
+      "hint": "Touch thumb and index tips, other fingers up",
+      "use": [
+        "hands"
+      ],
+      "image": "images/ok_hand.jpg",
+      "sound": "sounds/ok_hand.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "rock_on",
+      "label": "Rock On",
+      "hint": "Index and pinky up, palm to the camera",
+      "use": [
+        "hands"
+      ],
+      "image": "images/rock_on.jpg",
+      "sound": "sounds/rock_on.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "finger_guns",
+      "label": "Finger Guns",
+      "hint": "Thumb up, index pointing at the camera",
+      "use": [
+        "hands"
+      ],
+      "image": "images/finger_guns.jpg",
+      "sound": "sounds/finger_guns.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "talk_to_hand",
+      "label": "Talk To The Hand",
+      "hint": "Arm straight out, open palm to the camera",
+      "use": [
+        "hands",
+        "body"
+      ],
+      "image": "images/talk_to_hand.jpg",
+      "sound": "sounds/talk_to_hand.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "shush",
+      "label": "Shush",
+      "hint": "Index finger up against your lips",
+      "use": [
+        "body",
+        "hands"
+      ],
+      "image": "images/shush.jpg",
+      "sound": "sounds/shush.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "mind_blown",
+      "label": "Mind Blown",
+      "hint": "Hands at your temples, jaw dropped",
+      "use": [
+        "body",
+        "face"
+      ],
+      "image": "images/mind_blown.jpg",
+      "sound": "sounds/mind_blown.wav",
+      "allow_mirror": true
+    },
+    {
+      "id": "skeleton_banging_on_shield",
+      "label": "Skeleton Banging On Shield",
+      "image": "collection/01_Skeleton_Banging_On_Shield.jpg",
+      "sound": "sounds/skeleton_banging_on_shield.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body"
+      ]
+    },
+    {
+      "id": "amelia_pathways",
+      "label": "Amelia (Pathways)",
+      "image": "collection/02_Amelia_Pathways.png",
+      "sound": "sounds/amelia_pathways.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "nihilist_penguin",
+      "label": "Nihilist Penguin",
+      "image": "collection/03_Nihilist_Penguin.jpg",
+      "sound": "sounds/nihilist_penguin.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "city_boy_city_boy",
+      "label": "City Boy! City Boy!",
+      "image": "collection/04_City_Boy_City_Boy.jpg",
+      "sound": "sounds/city_boy_city_boy.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "naoya_hair_flip",
+      "label": "Naoya Hair Flip",
+      "image": "collection/05_Naoya_Hair_Flip.png",
+      "sound": "sounds/naoya_hair_flip.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "punch_the_monkey",
+      "label": "Punch the Monkey!",
+      "image": "collection/06_Punch_the_Monkey.jpg",
+      "sound": "sounds/punch_the_monkey.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "okay_punch_kid",
+      "label": "\"Okay\" Punch Kid",
+      "image": "collection/07_Okay_Punch_Kid.jpg",
+      "sound": "sounds/okay_punch_kid.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face"
+      ]
+    },
+    {
+      "id": "kirigiri_execution",
+      "label": "Kirigiri Execution",
+      "image": "collection/08_Kirigiri_Execution.jpg",
+      "sound": "sounds/kirigiri_execution.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "cortisol_level_cortisol_spike",
+      "label": "Cortisol Level / Cortisol Spike",
+      "image": "collection/09_Cortisol_Level_Cortisol_Spike.png",
+      "sound": "sounds/cortisol_level_cortisol_spike.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "clavicular_frame_mogged_by_asu_frat_leader",
+      "label": "Clavicular Frame Mogged by ASU Frat Leader",
+      "image": "collection/10_Clavicular_Frame_Mogged_by_ASU_Frat_Leader.png",
+      "sound": "sounds/clavicular_frame_mogged_by_asu_frat_leader.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "thank_you_chainsaw_man",
+      "label": "Thank You… Chainsaw Man!",
+      "image": "collection/11_Thank_You_Chainsaw_Man.png",
+      "sound": "sounds/thank_you_chainsaw_man.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face"
+      ]
+    },
+    {
+      "id": "i_just_hit_the_jackpot",
+      "label": "I Just Hit the Jackpot",
+      "image": "collection/12_I_Just_Hit_the_Jackpot.jpg",
+      "sound": "sounds/i_just_hit_the_jackpot.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face",
+        "hands"
+      ]
+    },
+    {
+      "id": "your_ai_slop_bores_me",
+      "label": "Your AI Slop Bores Me",
+      "image": "collection/13_Your_AI_Slop_Bores_Me.png",
+      "sound": "sounds/your_ai_slop_bores_me.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "dlss_5_off_dlss_5_on",
+      "label": "DLSS 5 Off / DLSS 5 On",
+      "image": "collection/14_DLSS_5_Off_DLSS_5_On.jpg",
+      "sound": "sounds/dlss_5_off_dlss_5_on.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "socrates_skeleton_ragebait_videos",
+      "label": "Socrates Skeleton Ragebait Videos",
+      "image": "collection/15_Socrates_Skeleton_Ragebait_Videos.jpg",
+      "sound": "sounds/socrates_skeleton_ragebait_videos.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "scientology_runs",
+      "label": "Scientology Runs!",
+      "image": "collection/16_Scientology_Runs.jpg",
+      "sound": "sounds/scientology_runs.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body"
+      ]
+    },
+    {
+      "id": "doorbell_chud",
+      "label": "Doorbell Chud",
+      "image": "collection/17_Doorbell_Chud.jpg",
+      "sound": "sounds/doorbell_chud.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face"
+      ]
+    },
+    {
+      "id": "family_guy_running_down_stairs_scene",
+      "label": "Family Guy Running Down Stairs Scene",
+      "image": "collection/18_Family_Guy_Running_Down_Stairs_Scene.jpg",
+      "sound": "sounds/family_guy_running_down_stairs_scene.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "invincible_wobbly_animation_tracksuit_mark",
+      "label": "Invincible Wobbly Animation / Tracksuit Mark",
+      "image": "collection/19_Invincible_Wobbly_Animation_Tracksuit_Mark.jpg",
+      "sound": "sounds/invincible_wobbly_animation_tracksuit_mark.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body"
+      ]
+    },
+    {
+      "id": "monster_house_reginald_skulinski_eating",
+      "label": "Monster House Reginald Skulinski Eating",
+      "image": "collection/20_Monster_House_Reginald_Skulinski_Eating.jpg",
+      "sound": "sounds/monster_house_reginald_skulinski_eating.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face"
+      ]
+    },
+    {
+      "id": "son_meme",
+      "label": "Son meme",
+      "image": "collection/21_Son_meme.jpg",
+      "sound": "sounds/son_meme.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "thragg_and_viltrumites_panel",
+      "label": "Thragg and Viltrumites Panel",
+      "image": "collection/22_Thragg_and_Viltrumites_Panel.jpg",
+      "sound": "sounds/thragg_and_viltrumites_panel.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body"
+      ]
+    },
+    {
+      "id": "director_christof",
+      "label": "Director Christof",
+      "image": "collection/23_Director_Christof.jpg",
+      "sound": "sounds/director_christof.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "everyone_get_in_the_car_hermit_purple",
+      "label": "Everyone, Get In the Car / Hermit Purple",
+      "image": "collection/24_Everyone_Get_In_the_Car_Hermit_Purple.jpg",
+      "sound": "sounds/everyone_get_in_the_car_hermit_purple.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "du_bist_gut_genug",
+      "label": "Du Bist Gut Genug",
+      "image": "collection/25_Du_Bist_Gut_Genug.jpg",
+      "sound": "sounds/du_bist_gut_genug.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "kane_parsons_he_is_20_years_old",
+      "label": "Kane Parsons \"He Is 20 Years Old\"",
+      "image": "collection/26_Kane_Parsons_He_Is_20_Years_Old.jpg",
+      "sound": "sounds/kane_parsons_he_is_20_years_old.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face"
+      ]
+    },
+    {
+      "id": "drooling_cat_crowd_of_drooling_cats",
+      "label": "Drooling Cat / Crowd of Drooling Cats",
+      "image": "collection/27_Drooling_Cat_Crowd_of_Drooling_Cats.jpg",
+      "sound": "sounds/drooling_cat_crowd_of_drooling_cats.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "jax_look_i_know_we_don_t_get_along_but",
+      "label": "Jax, Look, I Know We Don't Get Along, But…",
+      "image": "collection/28_Jax_Look_I_Know_We_Don_t_Get_Along_But.jpg",
+      "sound": "sounds/jax_look_i_know_we_don_t_get_along_but.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body"
+      ]
+    },
+    {
+      "id": "jimothy_the_raccoon",
+      "label": "Jimothy the raccoon!",
+      "image": "collection/29_Jimothy_the_raccoon.jpg",
+      "sound": "sounds/jimothy_the_raccoon.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "pirate_gaster",
+      "label": "Pirate Gaster",
+      "image": "collection/30_Pirate_Gaster.jpg",
+      "sound": "sounds/pirate_gaster.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "kwebbelkop_laughing_yourrage_laugh",
+      "label": "Kwebbelkop Laughing / YourRAGE Laugh",
+      "image": "collection/31_Kwebbelkop_Laughing_YourRAGE_Laugh.jpg",
+      "sound": "sounds/kwebbelkop_laughing_yourrage_laugh.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "hatsune_miku_world_cup_custody_battle",
+      "label": "Hatsune Miku World Cup Custody Battle",
+      "image": "collection/32_Hatsune_Miku_World_Cup_Custody_Battle.png",
+      "sound": "sounds/hatsune_miku_world_cup_custody_battle.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "mbappe_special",
+      "label": "Mbappé Special",
+      "image": "collection/33_Mbappe_Special.jpg",
+      "sound": "sounds/mbappe_special.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "lesbian_space_princess_fandom_war",
+      "label": "Lesbian Space Princess Fandom War",
+      "image": "collection/34_Lesbian_Space_Princess_Fandom_War.jpg",
+      "sound": "sounds/lesbian_space_princess_fandom_war.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "la_peace",
+      "label": "La Peace",
+      "image": "collection/35_La_Peace.jpg",
+      "sound": "sounds/la_peace.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "hands"
+      ]
+    },
+    {
+      "id": "petra_parker",
+      "label": "Petra Parker",
+      "image": "collection/36_Petra_Parker.png",
+      "sound": "sounds/petra_parker.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "gucci_morty",
+      "label": "Gucci Morty",
+      "image": "collection/37_Gucci_Morty.png",
+      "sound": "sounds/gucci_morty.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face",
+        "hands"
+      ]
+    },
+    {
+      "id": "things_to_say",
+      "label": "Things to Say",
+      "image": "collection/38_Things_to_Say.jpg",
+      "sound": "sounds/things_to_say.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face"
+      ]
+    },
+    {
+      "id": "chile_memes",
+      "label": "Chile Memes",
+      "image": "collection/39_Chile_Memes.jpg",
+      "sound": "sounds/chile_memes.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "let_s_groove_edits",
+      "label": "\"Let's Groove\" Edits",
+      "image": "collection/40_Let_s_Groove_Edits.jpg",
+      "sound": "sounds/let_s_groove_edits.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body"
+      ]
+    },
+    {
+      "id": "elizabeth_holmes_and_nathan_fielder_s_why_would_",
+      "label": "Elizabeth Holmes and Nathan Fielder's \"Why Would I Deceive You?\"",
+      "image": "collection/41_Elizabeth_Holmes_and_Nathan_Fielder_s_Why_Would_I_Deceive_You.jpg",
+      "sound": "sounds/elizabeth_holmes_and_nathan_fielder_s_why_would_.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face"
+      ]
+    },
+    {
+      "id": "malfoid",
+      "label": "Malfoid",
+      "image": "collection/42_Malfoid.jpg",
+      "sound": "sounds/malfoid.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "scientists_reveal_the_hi",
+      "label": "Scientists Reveal the Hi",
+      "image": "collection/43_Scientists_Reveal_the_Hi.jpg",
+      "sound": "sounds/scientists_reveal_the_hi.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "lock_em_up_state_property",
+      "label": "Lock 'Em Up / State Property",
+      "image": "collection/44_Lock_Em_Up_State_Property.jpg",
+      "sound": "sounds/lock_em_up_state_property.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "face",
+        "hands"
+      ]
+    },
+    {
+      "id": "black_cat_clapping",
+      "label": "Black Cat Clapping",
+      "image": "collection/45_Black_Cat_Clapping.jpg",
+      "sound": "sounds/black_cat_clapping.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face",
+        "hands"
+      ]
+    },
+    {
+      "id": "jupiter_incident_2011",
+      "label": "Jupiter Incident 2011",
+      "image": "collection/46_Jupiter_Incident_2011.jpg",
+      "sound": "sounds/jupiter_incident_2011.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "huss_huss_huss",
+      "label": "Huss, Huss, Huss",
+      "image": "collection/47_Huss_Huss_Huss.jpg",
+      "sound": "sounds/huss_huss_huss.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "i_got_so_mad",
+      "label": "I Got So Mad",
+      "image": "collection/48_I_Got_So_Mad.jpg",
+      "sound": "sounds/i_got_so_mad.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "pirate_shop_token",
+      "label": "Pirate Shop Token",
+      "image": "collection/49_Pirate_Shop_Token.png",
+      "sound": "sounds/pirate_shop_token.wav",
+      "allow_mirror": true,
+      "collection": "collection"
+    },
+    {
+      "id": "robert_pattinson_got_cast_in_absolutely_everythi",
+      "label": "Robert Pattinson got cast in absolutely everything",
+      "image": "collection/50_Robert_Pattinson_got_cast_in_absolutely_everything.png",
+      "sound": "sounds/robert_pattinson_got_cast_in_absolutely_everythi.wav",
+      "allow_mirror": true,
+      "collection": "collection",
+      "use": [
+        "body",
+        "face"
+      ]
     }
   ]
 }

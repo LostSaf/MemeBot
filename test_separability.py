@@ -149,6 +149,60 @@ SPECS = {
                       "R": ("fk",) + REST},
 }
 
+# ---- face and hand memes ------------------------------------------------
+# "face" is a dict of expression scores (MediaPipe blendshape names, 0..1).
+# "hands" maps slot (0 = left, 1 = right) to the 8 hand values in
+# posefeat.HAND_DIMS: thumb, index, middle, ring, pinky extension, thumb_up,
+# palm_facing, pinch. "use" is what the meme is about.
+CHEST = ((0.2, -1, 0.3), (0.1, 0.8, 0.8))          # forearm raised in front
+FORWARD = ((0.1, 0.1, 1), (0.05, 0.25, 1))         # arm out toward the camera
+
+
+def _face(**kw):
+    return kw
+
+
+SPECS.update({
+    "shocked":       {"use": ["face"], "face": _face(jawOpen=.7, eyeWideLeft=.6, eyeWideRight=.6,
+                      browInnerUp=.6, browOuterUpLeft=.5, browOuterUpRight=.5)},
+    "side_eye":      {"use": ["face"], "face": _face(eyeLookOutLeft=.8, eyeLookInRight=.8,
+                      browDownLeft=.3, mouthPressLeft=.3)},
+    "smirk":         {"use": ["face"], "face": _face(mouthSmileLeft=.7, mouthDimpleLeft=.3,
+                      cheekSquintLeft=.3)},
+    "wink":          {"use": ["face"], "face": _face(eyeBlinkLeft=.9, eyeSquintLeft=.5,
+                      mouthSmileLeft=.4, mouthSmileRight=.4)},
+    "big_grin":      {"use": ["face"], "face": _face(mouthSmileLeft=.9, mouthSmileRight=.9,
+                      cheekSquintLeft=.5, cheekSquintRight=.5, jawOpen=.3,
+                      eyeSquintLeft=.4, eyeSquintRight=.4)},
+    "disgust":       {"use": ["face"], "face": _face(noseSneerLeft=.6, noseSneerRight=.6,
+                      mouthUpperUpLeft=.6, mouthUpperUpRight=.6, browDownLeft=.5,
+                      browDownRight=.5)},
+    "duck_face":     {"use": ["face"], "face": _face(mouthPucker=.9, mouthFunnel=.3)},
+    "angry":         {"use": ["face"], "face": _face(browDownLeft=.8, browDownRight=.8,
+                      mouthPressLeft=.5, mouthPressRight=.5, eyeSquintLeft=.4,
+                      eyeSquintRight=.4)},
+    "sad":           {"use": ["face"], "face": _face(mouthFrownLeft=.7, mouthFrownRight=.7,
+                      browInnerUp=.6, mouthShrugLower=.4)},
+    "puffed_cheeks": {"use": ["face"], "face": _face(cheekPuff=.8, mouthClose=.3)},
+
+    "thumbs_up":     {"use": ["hands"], "L": ("fk",) + CHEST, "hands": {0: [1, 0, 0, 0, 0, 1, 0, 0]}},
+    "thumbs_down":   {"use": ["hands"], "L": ("fk",) + CHEST, "hands": {0: [1, 0, 0, 0, 0, -1, 0, 0]}},
+    "peace":         {"use": ["hands"], "L": ("fk",) + CHEST, "hands": {0: [0, 1, 1, 0, 0, 0, 1, 0]}},
+    "ok_hand":       {"use": ["hands"], "L": ("fk",) + CHEST, "hands": {0: [.5, .3, 1, 1, 1, .3, 1, 1]}},
+    "rock_on":       {"use": ["hands"], "L": ("fk",) + CHEST, "hands": {0: [0, 1, 0, 0, 1, 0, 1, 0]}},
+    "finger_guns":   {"use": ["hands"], "L": ("fk",) + FORWARD, "hands": {0: [1, 1, 0, 0, 0, 1, 0, 0]}},
+    "talk_to_hand":  {"use": ["hands", "body"], "L": ("fk",) + FORWARD,
+                      "hands": {0: [1, 1, 1, 1, 1, .2, 1, 0]}},
+    "shush":         {"use": ["body", "hands"],
+                      "L": ("ik", lambda j: mouth(j) + P(0, 0.0, 0.04), (0, 1, 0.1), (0.15, -1, 0.6)),
+                      "hands": {0: [0, 1, 0, 0, 0, 0, 0, 0]}},
+    "mind_blown":    {"use": ["body", "face"],
+                      "L": ("ik", lambda j: j[pf.L_EYE] + P(0.05, 0.03, -0.01), (0, 1, 0), (1, -0.3, 0.2)),
+                      "R": ("ik", lambda j: j[pf.R_EYE] + P(-0.05, 0.03, -0.01), (0, 1, 0), (1, -0.3, 0.2)),
+                      "face": _face(jawOpen=.6, eyeWideLeft=.5, eyeWideRight=.5, browInnerUp=.5)},
+})
+SPECS["neutral"]["use"] = ["body", "face"]   # a resting face is part of "no meme"
+
 NO_MIRROR = {"bolt"}
 
 
@@ -157,7 +211,7 @@ def skeleton(name, arm=1.0, torso=1.0):
     j = base_body(torso)
     tilt_head(j, spec.get("tilt", 0))
     for side in ("L", "R"):
-        s = spec[side]
+        s = spec.get(side, ("fk",) + REST)
         if s[0] == "fk":
             fk(j, side, s[1], s[2], arm)
         else:
@@ -178,102 +232,214 @@ def rot(yaw_deg, pitch_deg):
     return (Rx @ Ry).astype(np.float32)
 
 
-def feat_of(xyz, jitter=0.0, yaw=0.0, pitch=0.0, reflect=False, rng=RNG):
+LOWER_BODY = (pf.L_HIP, pf.R_HIP, pf.L_KNEE, pf.R_KNEE, pf.L_ANKLE, pf.R_ANKLE)
+
+
+def face_of(name, noise=0.0, rng=RNG):
+    """Expression vector for a spec (resting face if it has none), with noise."""
+    v = np.zeros(pf.N_BLEND, np.float32)
+    for k, val in SPECS[name].get("face", {}).items():
+        v[pf.BLEND_NAMES.index(k)] = val
+    if noise:
+        v = v + rng.normal(0, noise, v.shape).astype(np.float32)
+    return np.clip(v, 0, 1)
+
+
+def resting_face(rng=RNG):
+    """What a face does while you're concentrating on something else: a bit of
+    everything, nothing much, and gaze wandering toward the screen."""
+    v = rng.uniform(0, 0.12, pf.N_BLEND).astype(np.float32)
+    for k in ("eyeLookDownLeft", "eyeLookDownRight"):
+        v[pf.BLEND_NAMES.index(k)] = rng.uniform(0.1, 0.45)
+    return v
+
+
+def hands_of(name, noise=0.0, rng=RNG):
+    out = {}
+    for slot, vals in SPECS[name].get("hands", {}).items():
+        v = np.array(vals, np.float32)
+        if noise:
+            v = v + rng.normal(0, noise, v.shape).astype(np.float32)
+            v[:5] = np.clip(v[:5], 0, 1)
+            v[5:7] = np.clip(v[5:7], -1, 1)
+            v[7] = np.clip(v[7], 0, 1)
+        out[slot] = v
+    return out
+
+
+def seed_feature(name):
+    """The library entry `indexer.py seed` writes for a spec."""
+    face = face_of(name)
+    return feat_of(POSES[name], face=face, hands=hands_of(name))
+
+
+def feat_of(xyz, jitter=0.0, yaw=0.0, pitch=0.0, reflect=False, hide_hips=False,
+            rng=RNG, face=None, hands=None):
     """
     jitter is in metres; depth gets twice as much, because monocular depth is
     MediaPipe's least reliable axis. reflect mirrors the image without
     relabelling sides -- what happens to a skeleton whose handedness convention
     differs (e.g. synthetic vs. webcam), which the body frame must absorb.
+    hide_hips is the laptop-webcam case: hips and legs out of frame, so their
+    visibility is ~0 and MediaPipe's positions for them are guesses.
     """
     x = xyz.copy()
+    vis = np.ones(33, np.float32)
+    if hide_hips:
+        for k in LOWER_BODY:
+            vis[k] = 0.01
+            x[k] += rng.normal(0, 0.10, 3).astype(np.float32)
     if yaw or pitch:
         x = x @ rot(yaw, pitch).T
     if reflect:
         x[:, 0] *= -1
     if jitter:
         x = x + rng.normal(0, jitter, x.shape).astype(np.float32) * np.array([1, 1, 2], np.float32)
-    f, ok = pf.extract_feature(x, np.ones(33, np.float32))
+    f, ok = pf.extract_feature(x, vis, face, hands)
     assert ok
     return f
 
 
 CONDITIONS = [
-    # label,                         jitter, arm,  torso, yaw, pitch, reflect
-    ("light noise",                   0.008, 1.00, 1.00,   0,   0, False),
-    ("short arms, long torso",        0.015, 0.85, 1.12,   0,   0, False),
-    ("long arms, short torso",        0.020, 1.15, 0.90,   0,   0, False),
-    ("camera 30deg to the side",      0.015, 1.00, 1.00,  30,   0, False),
-    ("camera above, 20deg down",      0.015, 1.00, 1.00,   0,  20, False),
-    ("mirrored handedness",           0.015, 1.00, 1.00,   0,   0, True),
-    ("heavy noise",                   0.030, 0.92, 1.05, -15,  10, False),
+    # label,                        jitter, arm,  torso, yaw, pitch, reflect, hide_hips
+    ("light noise",                  0.008, 1.00, 1.00,   0,   0, False, False),
+    ("short arms, long torso",       0.015, 0.85, 1.12,   0,   0, False, False),
+    ("long arms, short torso",       0.020, 1.15, 0.90,   0,   0, False, False),
+    ("camera 30deg to the side",     0.015, 1.00, 1.00,  30,   0, False, False),
+    ("camera above, 20deg down",     0.015, 1.00, 1.00,   0,  20, False, False),
+    ("mirrored handedness",          0.015, 1.00, 1.00,   0,   0, True,  False),
+    ("hips out of frame (laptop)",   0.015, 1.00, 1.00,   0,   0, False, True),
+    ("hips out, camera 10deg below", 0.015, 0.92, 1.05,  10, -10, False, True),
+    ("heavy noise",                  0.030, 0.92, 1.05, -15,  10, False, False),
 ]
 TRIALS = 20
 
 
+def query(name, xyz, jit, yaw, pitch, refl, hide, rng=RNG):
+    """A noisy live observation of `name`. Every query has a face -- a webcam
+    always sees one -- so body poses carry a random resting face, and face
+    and hand memes get noise on their expressions and fingers too."""
+    noise = 0.03 + 3 * jit
+    spec = SPECS[name]
+    face = face_of(name, noise, rng) if "face" in spec else resting_face(rng)
+    return feat_of(xyz, jit, yaw, pitch, refl, hide, rng=rng, face=face,
+                   hands=hands_of(name, noise, rng))
+
+
+def library():
+    ids = list(SPECS)
+    entries = [{"id": i, "feat": seed_feature(i), "allow_mirror": i not in NO_MIRROR,
+                "use": SPECS[i].get("use", ["body"])} for i in ids]
+    return ids, entries
+
+
+def calibration_check(ids, entries, hidden, trials=200, rng=RNG):
+    """
+    A face whose *resting* scores are high -- brows reading ~0.6 "raised", as
+    measured on a real webcam session -- sitting still in the neutral pose.
+    Uncalibrated, that resting face drifts toward the brow-raising memes;
+    calibrated against its own baseline it should trigger nothing. Also checks
+    that a real expression still comes through after calibration.
+    """
+    bias = np.zeros(pf.N_BLEND, np.float32)
+    for k, v in (("browOuterUpLeft", .65), ("browInnerUp", .6), ("browOuterUpRight", .5),
+                 ("eyeLookDownLeft", .3), ("eyeLookDownRight", .3)):
+        bias[pf.BLEND_NAMES.index(k)] = v
+    xyz = skeleton("neutral")
+
+    def shows(raw, baseline):
+        f = feat_of(xyz, 0.01, rng=rng, face=pf.calibrate_face(raw, baseline))
+        r = pf.rank(f, entries)
+        top, d0, d1 = ids[r[0][0]], r[0][1], r[1][1]
+        return top if d0 < pf.THRESHOLD and d1 - d0 >= pf.MARGIN and top not in hidden else None
+
+    print()
+    print("face calibration (resting face with brows reading ~0.6 'raised'):")
+    res = {}
+    for label, baseline in (("uncalibrated", None), ("calibrated", bias)):
+        fired = [shows(np.clip(bias + resting_face(rng) * 0.5, 0, 1), baseline)
+                 for _ in range(trials)]
+        res[label] = sum(x is not None for x in fired)
+        print(f"  {label:13s} memes shown while resting: {res[label]}/{trials}")
+    # a real expression on the same face must still read after calibration
+    shocked = np.clip(bias + face_of("shocked"), 0, 1)
+    got = sum(shows(np.clip(shocked + rng.normal(0, .05, pf.N_BLEND), 0, 1), bias) == "shocked"
+              for _ in range(trials))
+    print(f"  calibrated, pulling a shocked face: recognised {got}/{trials}")
+    return res["calibrated"] <= 0.01 * trials and got >= 0.9 * trials
+
+
 def main():
-    ids = list(POSES)
-    feats = {k: feat_of(v) for k, v in POSES.items()}
-    entries = [{"feat": feats[i], "allow_mirror": i not in NO_MIRROR} for i in ids]
+    ids, entries = library()
 
-    print("distance matrix (mirror-aware)")
-    print(f"{'':15s}" + "".join(f"{i[:7]:>8s}" for i in ids))
     pairs = []
-    for a in ids:
-        row = f"{a:<15s}"
-        for b in ids:
-            if a == b:
-                row += "       ."
-                continue
-            d = pf.best_distance(feats[a], feats[b], b not in NO_MIRROR)
-            row += f"{d:8.3f}"
-            if a < b:
-                pairs.append((d, a, b))
-        print(row)
-
+    for a in range(len(ids)):
+        for b in range(a + 1, len(ids)):
+            d = min(pf.best_distance(entries[a]["feat"], entries[b]["feat"],
+                                     entries[b]["allow_mirror"], entries[b]["use"]),
+                    pf.best_distance(entries[b]["feat"], entries[a]["feat"],
+                                     entries[a]["allow_mirror"], entries[a]["use"]))
+            pairs.append((d, ids[a], ids[b]))
     pairs.sort()
-    print("\nclosest pairs:")
-    for d, a, b in pairs[:6]:
+    print(f"{len(ids)} library entries. Closest pairs:")
+    for d, a, b in pairs[:10]:
         print(f"  {d:0.3f}  {a} / {b}" + ("   <-- CONFUSABLE" if d < 0.30 else ""))
 
-    print(f"\nrobustness: {TRIALS} noisy trials per pose per condition;"
+    print()
+    print(f"robustness: {TRIALS} noisy trials per pose per condition;"
           " each must rank itself #1")
-    print(f"{'pose':15s}{'p95 self':>9s}{'min margin':>11s}  result")
-    worst_self, worst_margin, fails, n, easy_fails = 0.0, 9.9, 0, 0, 0
+    print("Each frame is judged the way the app judges it: a meme is shown only")
+    print(f"if it scores under {pf.THRESHOLD} and beats the runner-up by {pf.MARGIN}.")
+    print(f"{'pose':15s}{'shown':>7s}{'p95 self':>10s}  wrong memes shown")
+    fails, n, easy_fails, hits, easy_hits, easy_n = 0, 0, 0, 0, 0, 0
     selfs, margins = [], []
-    for label, jit, arm, tor, yaw, pitch, refl in CONDITIONS:
+    hidden = {i for i in ids if SPECS[i].get("hidden") or i == "neutral"}
+    for label, jit, arm, tor, yaw, pitch, refl, hide in CONDITIONS:
         print(f"-- {label}")
+        easy = label == CONDITIONS[0][0]
         for name in ids:
             xyz = skeleton(name, arm, tor)
-            ds, ms, bad = [], [], []
+            ds, bad, ok_n = [], [], 0
             for _ in range(TRIALS):
-                f = feat_of(xyz, jit, yaw, pitch, refl)
-                ranked = pf.rank(f, entries)
+                ranked = pf.rank(query(name, xyz, jit, yaw, pitch, refl, hide), entries)
                 top, d0, d1 = ids[ranked[0][0]], ranked[0][1], ranked[1][1]
+                shown = top if (d0 < pf.THRESHOLD and d1 - d0 >= pf.MARGIN
+                                and top not in hidden) else None
+                want = None if name in hidden else name
                 n += 1
-                if top != name:
-                    fails += 1
-                    bad.append(top)
-                ds.append(d0)
-                ms.append(d1 - d0)
+                if shown == want:
+                    ok_n += 1
+                elif shown is not None:
+                    bad.append(shown)          # the bad case: the wrong meme
+                if top == name:
+                    ds.append(d0)
+                    margins.append(d1 - d0)
+            fails += len(bad)
+            hits += ok_n
             selfs += ds
-            margins += ms
-            if label == CONDITIONS[0][0]:
+            if easy:
                 easy_fails += len(bad)
-            p95 = float(np.percentile(ds, 95))
-            worst_self = max(worst_self, p95)
-            worst_margin = min(worst_margin, min(ms))
-            res = "ok" if not bad else f"{len(bad)}x MISMATCH -> {sorted(set(bad))}"
-            print(f"{name:15s}{p95:9.3f}{min(ms):11.3f}  {res}")
+                easy_hits += ok_n
+                easy_n += TRIALS
+            if bad or easy or ok_n < TRIALS * 0.8:
+                p95 = f"{np.percentile(ds, 95):10.3f}" if ds else f"{'-':>10s}"
+                res = f"{len(bad)}x -> {sorted(set(bad))}" if bad else ""
+                print(f"{name:15s}{ok_n / TRIALS:7.0%}{p95}  {res}")
 
-    print(f"\nmismatches: {fails}/{n}  (light noise: {easy_fails})")
+    print()
+    print(f"right result shown: {hits / n:.1%} of all frames, "
+          f"{easy_hits / easy_n:.1%} under light noise")
+    print(f"wrong meme shown:   {fails}/{n} frames ({fails / n:.2%}), "
+          f"{easy_fails} under light noise")
     print(f"self-distance  p95 {np.percentile(selfs, 95):0.3f}   p99 "
           f"{np.percentile(selfs, 99):0.3f}  -> THRESHOLD must exceed this")
     print(f"margin  p1 {np.percentile(margins, 1):0.3f}   p5 "
           f"{np.percentile(margins, 5):0.3f}  -> MARGIN must be under this")
-    # The later conditions are deliberate stress tests, and the app's vote
-    # absorbs the odd single-frame miss. Fail on any miss in the easy case, or
-    # on more than 1% overall.
-    ok = easy_fails == 0 and fails <= 0.01 * n
+    cal_ok = calibration_check(ids, entries, hidden)
+    # Showing nothing is a mild failure (the vote smooths it over); showing the
+    # wrong meme is the bad one. The later conditions are deliberate stress
+    # tests, so they get a little slack.
+    ok = easy_fails == 0 and easy_hits >= 0.95 * easy_n and fails <= 0.005 * n and cal_ok
     print("PASS" if ok else "FAIL")
     return ok
 

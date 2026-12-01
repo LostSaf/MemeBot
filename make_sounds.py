@@ -45,7 +45,20 @@ MOTIFS = {
     "point_forward": ("square",   [("A5", .10), (None, .04), ("A5", .10), ("E6", .22)]),
     "salute":        ("triangle", [("G4", .12), ("C5", .12), ("E5", .12), ("G5", .34)]),
 }
-FALLBACK = ("sine", [("C5", .12), ("G5", .25)])
+_SCALE = ["C5", "D5", "E5", "G5", "A5", "C6", "D6", "E6"]
+_SHAPES = ["sine", "triangle", "square", "saw"]
+
+
+def motif_for(pid: str):
+    """A deterministic little tune for any id without a hand-written motif, so
+    every imported meme gets its own recognisable sound."""
+    import zlib
+    h = zlib.crc32(pid.encode("utf-8"))
+    notes = []
+    for k in range(3 + h % 2):
+        notes.append((_SCALE[(h >> (3 * k + 2)) % len(_SCALE)], 0.08 + 0.04 * ((h >> (k + 11)) % 3)))
+    notes[-1] = (notes[-1][0], 0.26)
+    return _SHAPES[(h >> 20) % len(_SHAPES)], notes
 
 
 def tone(freq: float, secs: float, shape: str) -> np.ndarray:
@@ -95,7 +108,7 @@ def main():
         if os.path.exists(path) and not args.force:
             print(f"  {p['id']:16s} exists, kept")
             continue
-        write_wav(path, render(*MOTIFS.get(p["id"], FALLBACK)))
+        write_wav(path, render(*(MOTIFS.get(p["id"]) or motif_for(p["id"]))))
         print(f"  {p['id']:16s} wrote {rel}")
 
 

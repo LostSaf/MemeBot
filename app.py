@@ -30,32 +30,28 @@ from collections import deque
 
 import cv2
 import numpy as np
-import mediapipe as mp
-from mediapipe.tasks import python as mp_python
-from mediapipe.tasks.python import vision
 
 import posefeat as pf
+import viz
+from indexer import find_image
+from tracking import Tracker
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "library")
 INDEX = os.path.join(LIB, "index.json")
-MODEL = os.path.join(HERE, "models", "pose_landmarker_lite.task")
 
 # ------------------------------------------------------------------ tuning
-# Both defaults come from sweeping test_separability.py's conditions (noise,
-# proportions, camera angle, mirroring), not from guessing. At 0.40 / 0.05 the
-# right meme is shown on ~98% of single frames with 3 wrong in 1400, standing
-# still triggers nothing, and the vote below smooths out the rest. Raising the
-# threshold past 0.40 starts
-# letting unlisted poses (a one-handed wave) trigger memes. Standing still is
-# handled by the hidden `neutral` pose, not by the threshold.
-DEFAULT_THRESHOLD = 0.40   # accept a match below this distance
-MARGIN = 0.05              # winner must beat runner-up by this much
+# Threshold and margin live in posefeat (shared with the test) and come from
+# sweeping test_separability.py's conditions, not from guessing. Standing
+# still is handled by the hidden `neutral` entry, not by the threshold.
+DEFAULT_THRESHOLD = pf.THRESHOLD   # accept a match below this distance
+MARGIN = pf.MARGIN                 # winner must beat runner-up by this much
 VOTE_WINDOW = 5            # frames of history considered
 VOTE_NEEDED = 3            # ...of which this many must agree
 RELEASE_FRAMES = 6         # frames of disagreement before dropping to NO MATCH
 SOUND_COOLDOWN = 1.2       # seconds before the same meme's sound can retrigger
-PANEL_W = 640              # each half of the split view
+PANEL_W = 640              # camera and meme panels (square)
+VIEW_W = 400               # the 3D view panel between them
 
 
 # ------------------------------------------------------------------- audio
@@ -223,15 +219,7 @@ class Matcher:
 
 
 # ---------------------------------------------------------------- rendering
-def fit(img, w, h):
-    """Letterbox to exactly w x h without distorting aspect."""
-    ih, iw = img.shape[:2]
-    s = min(w / iw, h / ih)
-    nw, nh = max(1, int(iw * s)), max(1, int(ih * s))
-    small = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
-    canvas = np.zeros((h, w, 3), np.uint8)
-    canvas[(h - nh) // 2:(h - nh) // 2 + nh, (w - nw) // 2:(w - nw) // 2 + nw] = small
-    return canvas
+fit = viz.fit
 
 
 def placeholder(w, h, text):
@@ -253,6 +241,28 @@ def draw_hud(panel, fps, latency_ms, dist, label):
                     0.9, (60, 235, 120), 2)
 
 
+# ------------------------------------------------------------- calibration
+CALIB_FRAMES = 30          # ~1.5 s of resting face
+
+
+def apply_baseline(entries, baseline):
+    """Your own recordings were stored with raw expression scores; measure
+    them from your resting face, like the live feed. Synthetic seeds are
+    already pure expressions, and meme images are other people's faces, so
+    neither is touched."""
+    for e in entries:
+        if e.get("source") == "webcam":
+            e["feat"]["face"] = pf.calibrate_face(e["_face_raw"], baseline)
+
+
+def save_baseline(baseline):
+    with open(INDEX, encoding="utf-8") as f:
+        idx = json.load(f)
+    idx["face_baseline"] = np.round(baseline, 4).tolist()
+    with open(INDEX, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(idx, f, indent=1, ensure_ascii=False)
+
+
 # -------------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
@@ -261,14 +271,20 @@ def main():
     ap.add_argument("--margin", type=float, default=MARGIN)
     ap.add_argument("--debug", action="store_true",
                     help="print the top 3 candidates every frame")
+    ap.add_argument("--no-3d", action="store_true",
+                    help="hide the skeleton overlay and 3D view")
+    ap.add_argument("--body-only", action="store_true",
+                    help="skip the face and hand models (faster on slow machines)")
+    ap.add_argument("--dump", metavar="FILE.jsonl",
+                    help="append raw 3D landmarks + top matches per frame, for tuning")
     args = ap.parse_args()
 
     if not os.path.exists(INDEX):
         sys.exit("No library/index.json -- run `python indexer.py build` first.")
-    with open(INDEX) as f:
+    with open(INDEX, encoding="utf-8") as f:
         index = json.load(f)
     if index.get("version", 1) != pf.FEATURE_VERSION:
-        sys.exit("library/index.json is from an older feature version (2D). "
+        sys.exit("library/index.json was built by an older version of the matcher. "
                  "Run `python indexer.py seed` and re-record your poses.")
     entries = index["entries"]
     if not entries:
@@ -276,42 +292,38 @@ def main():
 
     for e in entries:
         e["feat"] = pf.feature_from_json(e["feat"])
+        e["_face_raw"] = e["feat"]["face"].copy()
+    baseline = index.get("face_baseline")
+    apply_baseline(entries, baseline)
+    print("[face] calibrated to your resting face" if baseline else
+          "[face] not calibrated -- press c with a relaxed face, or record `neutral`")
 
     audio = Audio()
     for e in entries:
         p = os.path.join(LIB, e["sound"]) if e.get("sound") else None
         e["_sound_path"] = p
         audio.load(p)
-        ip = os.path.join(LIB, e["image"]) if e.get("image") else None
-        img = cv2.imread(ip) if ip and os.path.exists(ip) else None
+        ip = find_image(e.get("image"))
+        img = cv2.imread(ip) if ip else None
         e["_panel"] = fit(img, PANEL_W, PANEL_W) if img is not None else \
             placeholder(PANEL_W, PANEL_W, f"{e['label']}\n(no image on disk)")
 
-    if not os.path.exists(MODEL):
-        sys.exit(f"Missing {MODEL} -- see README.md for the download command.")
-    landmarker = vision.PoseLandmarker.create_from_options(
-        vision.PoseLandmarkerOptions(
-            base_options=mp_python.BaseOptions(model_asset_path=MODEL),
-            running_mode=vision.RunningMode.VIDEO,
-            num_poses=1,
-            min_pose_detection_confidence=0.5,
-            min_pose_presence_confidence=0.5,
-            min_tracking_confidence=0.5,
-            output_segmentation_masks=False,
-        )
-    )
+    tracker = Tracker(video=True, face=not args.body_only, hands=not args.body_only,
+                      face_baseline=baseline)
+    calib = None          # list of raw faces while `c` calibration is running
 
     cam = Camera(args.camera)
     cam.start()
     matcher = Matcher(entries, args.threshold, args.margin)
 
     idle = placeholder(PANEL_W, PANEL_W, "no match\nstrike a pose")
+    dump = open(args.dump, "a") if args.dump else None
     fps_hist = deque(maxlen=30)
     last_seq = -1
     t_start = time.time()
     prev_t = time.time()
 
-    print("running -- q to quit, d toggles debug")
+    print("running -- q quit, f full screen, c calibrate your resting face, d debug")
     while True:
         frame, stamp, seq = cam.latest()
         if frame is None or seq == last_seq:
@@ -321,19 +333,24 @@ def main():
 
         frame = cv2.flip(frame, 1)          # mirror: you move right, image right
 
-        res = landmarker.detect_for_video(
-            mp.Image(image_format=mp.ImageFormat.SRGB,
-                     data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)),
-            int((time.time() - t_start) * 1000),
-        )
+        obs = tracker.process(frame, (time.time() - t_start) * 1000)
+        feat = obs.feat
+        hint, side = "", viz.screen_side(obs.pose2d)
+        if not args.no_3d:
+            hint = viz.draw_observation(frame, obs)
 
-        feat = None
-        if res.pose_landmarks and res.pose_world_landmarks:
-            xyz, vis = pf.landmarks_to_arrays(res.pose_world_landmarks[0],
-                                              res.pose_landmarks[0])
-            f, ok = pf.extract_feature(xyz, vis)
-            if ok and pf.feature_evidence(f) >= pf.MIN_TOTAL_WEIGHT:
-                feat = f
+        if calib is not None:                       # `c` was pressed
+            if obs.face_raw is not None:
+                calib.append(obs.face_raw)
+            hint = f"calibrating: relax your face... {len(calib)}/{CALIB_FRAMES}"
+            feat = None                             # don't trigger memes meanwhile
+            if len(calib) >= CALIB_FRAMES:
+                baseline = np.mean(calib, axis=0)
+                tracker.face_baseline = baseline
+                apply_baseline(entries, baseline)
+                save_baseline(baseline)
+                calib = None
+                print("[face] recalibrated")
 
         cur, changed, dist = matcher.update(feat)
         now = time.time()
@@ -341,11 +358,25 @@ def main():
         if cur is not None and changed and matcher.should_play(cur, now):
             audio.play(entries[cur]["_sound_path"])
 
-        if args.debug and feat is not None:
-            top = pf.rank(feat, entries)[:3]
+        top = pf.rank(feat, entries)[:3] if feat is not None else []
+        if args.debug and top:
             print("  " + "  ".join(f"{entries[i]['id']}:{d:0.3f}" for i, d in top))
+        if dump is not None and feat is not None:
+            dump.write(json.dumps({
+                "t": round(now - t_start, 3),
+                "xyz": obs.xyz.round(4).tolist() if obs.xyz is not None else None,
+                "vis": obs.vis.round(3).tolist() if obs.vis is not None else None,
+                "face": feat["face"].round(3).tolist() if feat["fconf"][0] else None,
+                "hands": {int(h): feat["hands"][h].round(3).tolist()
+                          for h in range(2) if feat["hconf"][h]},
+                "top": [[entries[i]["id"], round(d, 4)] for i, d in top],
+                "shown": entries[cur]["id"] if cur is not None else None,
+            }) + "\n")
 
         left = fit(frame, PANEL_W, PANEL_W)
+        if hint:
+            cv2.putText(left, hint, (12, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                        viz.BAD, 2, cv2.LINE_AA)
         right = entries[cur]["_panel"] if cur is not None else idle
         label = entries[cur]["label"] if cur is not None else ""
 
@@ -357,15 +388,36 @@ def main():
         draw_hud(left, fps, (now - stamp) * 1000.0,
                  dist if dist != float("inf") else 9.999, label)
 
-        cv2.imshow("meme mirror", np.hstack([left, right]))
+        panels = [left, right]
+        if not args.no_3d:
+            ghost, glabel, gdist = None, "", None
+            if top:
+                g = entries[top[0][0]]
+                ghost, glabel, gdist = g["feat"], g["label"], top[0][1]
+                # if the match was made mirrored, draw the ghost mirrored too
+                use = g.get("use") or ("body",)
+                if g.get("allow_mirror", True) and \
+                        pf.pose_distance(pf.mirror_feature(feat), ghost, use) < \
+                        pf.pose_distance(feat, ghost, use):
+                    ghost = pf.mirror_feature(ghost)
+            panels.insert(1, viz.render_3d(VIEW_W, PANEL_W, feat, ghost, glabel,
+                                           gdist, side, now - t_start))
+        viz.show("meme mirror", np.hstack(panels))
         k = cv2.waitKey(1) & 0xFF
         if k == ord("q"):
             break
         if k == ord("d"):
             args.debug = not args.debug
+        if k == ord("c") and calib is None:
+            calib = []
+        if k == ord("f"):
+            viz.toggle_fullscreen("meme mirror")
 
     cam.stop()
     cv2.destroyAllWindows()
+    if dump is not None:
+        dump.close()
+        print(f"wrote {args.dump}")
 
 
 if __name__ == "__main__":

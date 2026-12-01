@@ -36,7 +36,7 @@ All landmark indices follow MediaPipe's 33-point pose topology.
 from __future__ import annotations
 import numpy as np
 
-FEATURE_VERSION = 2   # bump when the feature layout changes; old indexes are refused
+FEATURE_VERSION = 4   # bump when the feature layout or frame changes; old indexes are refused
 
 # ---------------------------------------------------------------- landmarks
 NOSE = 0
@@ -97,6 +97,122 @@ ANCHOR_MIX = 0.85   # ...the anchor term
 CONTACT_MIX = 2.0   # ...and the contact term (only active near the face)
 
 MIN_TOTAL_WEIGHT = 1.6  # below this much visible evidence, refuse to score
+MIN_OVERLAP = 1.2       # body visible in both poses before comparing bodies
+
+# Shoulder-joint width -> torso-length units (hip-to-shoulder is ~1.4x the
+# distance between MediaPipe's shoulder points). Keeps every "torso length"
+# constant meaningful when the hips aren't visible.
+TORSO_PER_SHOULDER = 1.4
+# MediaPipe world landmarks have y pointing down, aligned with the camera.
+CAMERA_UP = np.array([0.0, -1.0, 0.0], dtype=np.float32)
+
+
+# ---------------------------------------------------------------- face
+# MediaPipe Face Landmarker's 52 expression scores ("blendshapes"), minus
+# `_neutral`. Each is 0..1: jawOpen, mouthSmileLeft, browInnerUp, ...
+BLEND_NAMES = [
+    "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft",
+    "browOuterUpRight", "cheekPuff", "cheekSquintLeft", "cheekSquintRight",
+    "eyeBlinkLeft", "eyeBlinkRight", "eyeLookDownLeft", "eyeLookDownRight",
+    "eyeLookInLeft", "eyeLookInRight", "eyeLookOutLeft", "eyeLookOutRight",
+    "eyeLookUpLeft", "eyeLookUpRight", "eyeSquintLeft", "eyeSquintRight",
+    "eyeWideLeft", "eyeWideRight", "jawForward", "jawLeft", "jawOpen", "jawRight",
+    "mouthClose", "mouthDimpleLeft", "mouthDimpleRight", "mouthFrownLeft",
+    "mouthFrownRight", "mouthFunnel", "mouthLeft", "mouthLowerDownLeft",
+    "mouthLowerDownRight", "mouthPressLeft", "mouthPressRight", "mouthPucker",
+    "mouthRight", "mouthRollLower", "mouthRollUpper", "mouthShrugLower",
+    "mouthShrugUpper", "mouthSmileLeft", "mouthSmileRight", "mouthStretchLeft",
+    "mouthStretchRight", "mouthUpperUpLeft", "mouthUpperUpRight", "noseSneerLeft",
+    "noseSneerRight",
+]
+N_BLEND = len(BLEND_NAMES)
+_BLEND_INDEX = {n: i for i, n in enumerate(BLEND_NAMES)}
+
+
+def _mirror_name(n):
+    return n.replace("Left", "#").replace("Right", "Left").replace("#", "Right")
+
+
+_MIRROR_BLEND = np.array([_BLEND_INDEX[_mirror_name(n)] for n in BLEND_NAMES], np.int32)
+# Gaze is mostly incidental -- you're looking at the screen -- so it counts
+# for less than the expression itself. Side-eye memes still register.
+BLEND_WEIGHTS = np.array([0.5 if n.startswith("eyeLook") else 1.0 for n in BLEND_NAMES],
+                         dtype=np.float32)
+FACE_FLOOR = 0.10   # scores below this are resting-face noise, not expression
+
+
+def calibrate_face(face, baseline):
+    """
+    Expression scores are pitched differently for every face: one person's
+    relaxed brows read 0.6 "raised", another's 0.05. Subtract this person's
+    resting level, so a resting face is ~0 everywhere and only *changes* from
+    it count. Plain subtraction, deliberately not rescaled back to 0..1: a
+    score that rests high saturates near 1 when the expression is made, and
+    stretching that remainder overshoots. Measured on a real session, the
+    stretched version let more resting frames through (3.6% vs 2.4%) and
+    recognised a shocked face less reliably.
+    """
+    if face is None or baseline is None:
+        return face
+    b = np.asarray(baseline, dtype=np.float32)
+    return np.clip(face - b, 0.0, 1.0).astype(np.float32)
+
+
+def face_vector(categories) -> np.ndarray:
+    """Face Landmarker blendshapes (Category list, or (name, score) pairs) -> (N_BLEND,)."""
+    v = np.zeros(N_BLEND, dtype=np.float32)
+    for c in categories:
+        name, score = (c.category_name, c.score) if hasattr(c, "category_name") else c
+        i = _BLEND_INDEX.get(name)
+        if i is not None:
+            v[i] = float(score)
+    return v
+
+
+# ---------------------------------------------------------------- hands
+# Hand Landmarker gives 21 points per hand. Each hand is reduced to a small,
+# camera-independent description of its shape:
+#   thumb..pinky -- how extended each finger is, 0 (curled) .. 1 (straight)
+#   thumb_up     -- thumb direction, +1 pointing up, -1 down (thumbs up/down)
+#   palm_facing  -- +1 palm toward the camera, -1 back of the hand
+#   pinch        -- thumb tip touching index tip (OK sign)
+HAND_DIMS = ["thumb", "index", "middle", "ring", "pinky", "thumb_up", "palm_facing", "pinch"]
+N_HAND_DIM = len(HAND_DIMS)
+HAND_DIM_WEIGHTS = np.array([1, 1, 1, 1, 1, 0.8, 0.5, 0.8], dtype=np.float32)
+HAND_DIM_RANGE = np.array([1, 1, 1, 1, 1, 2, 2, 1], dtype=np.float32)
+_FINGERS = [(5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20)]
+
+
+def hand_vector(w: np.ndarray, slot: int) -> np.ndarray:
+    """
+    w: (21,3) hand world landmarks (metres, camera-aligned, y down).
+    slot: 0 = the pose's left hand, 1 = right. Needed only for the palm sign,
+    which flips between a left and a right hand.
+    """
+    palm = float(np.linalg.norm(w[9] - w[0])) or 1e-3
+    v = np.zeros(N_HAND_DIM, dtype=np.float32)
+    # thumb: extended when its tip is far from the index knuckle
+    v[0] = np.clip((np.linalg.norm(w[4] - w[5]) / palm - 0.35) / 0.5, 0, 1)
+    for k, (mcp, pip, dip, tip) in enumerate(_FINGERS, start=1):
+        chain = (np.linalg.norm(w[pip] - w[mcp]) + np.linalg.norm(w[dip] - w[pip])
+                 + np.linalg.norm(w[tip] - w[dip]))
+        straight = np.linalg.norm(w[tip] - w[mcp]) / max(chain, 1e-6)
+        v[k] = np.clip((straight - 0.55) / 0.4, 0, 1)
+    t = w[4] - w[2]
+    v[5] = float(-t[1] / max(np.linalg.norm(t), 1e-6))           # y is down
+    n = np.cross(w[5] - w[0], w[17] - w[0])
+    nz = float(n[2] / max(np.linalg.norm(n), 1e-6))              # z is away
+    v[6] = nz if slot == 0 else -nz
+    v[7] = float(np.exp(-(np.linalg.norm(w[4] - w[8]) / palm / 0.35) ** 2))
+    return v
+
+
+SIGNATURE_LEVEL = 0.30  # a meme expression this strong is part of its signature
+SIGNATURE_MIX = 1.0     # distance floor = this x the biggest missing signature piece
+
+BODY_CONTEXT = 0.25  # body weight for face/hand memes: some context, not much
+FACE_MIX = 1.5
+HAND_MIX = 1.5
 
 
 # ---------------------------------------------------------------- extraction
@@ -119,26 +235,46 @@ def landmarks_to_arrays(world_landmarks, landmarks=None):
     return xyz, vis
 
 
-def body_frame(xyz: np.ndarray):
+def body_frame(xyz: np.ndarray, vis: np.ndarray):
     """
-    Returns (origin, R (3x3, rows = lateral, axial, forward), torso_len) or None.
+    Returns (R (3x3, rows = lateral, axial, forward), scale) or None.
 
-    axial   = hips -> shoulders ("up")
-    lateral = subject's left -> right, from both hip and shoulder lines
+    axial   = hips -> shoulders ("up") when the hips are in frame. A laptop
+              webcam usually sees only head, shoulders and arms, and then
+              MediaPipe's hip positions are guesses; so as hip visibility
+              drops, "up" blends toward the camera's own up axis instead.
+              The two agree for someone upright in front of a level camera,
+              which is how both webcam use and meme photos look.
+    lateral = subject's left -> right, from the shoulder line (plus the hip
+              line when the hips are visible)
     forward = the way the face points. Its sign comes from the nose rather than
               from a cross product, so the frame means the same anatomical
               thing whether or not the skeleton was mirrored on the way in
               (the app flips the webcam image; meme photos are not flipped).
+    scale   = shoulder width, converted to roughly torso-length units, so it
+              never depends on the hips either.
     """
-    hip_mid = (xyz[L_HIP] + xyz[R_HIP]) * 0.5
-    sh_mid = (xyz[L_SHOULDER] + xyz[R_SHOULDER]) * 0.5
-    up = sh_mid - hip_mid
-    torso = float(np.linalg.norm(up))
-    if torso < 1e-4:
+    sh_lat = xyz[R_SHOULDER] - xyz[L_SHOULDER]
+    width = float(np.linalg.norm(sh_lat))
+    if width < 1e-4:
         return None
-    up = up / torso
+    scale = width * TORSO_PER_SHOULDER
+    sh_mid = (xyz[L_SHOULDER] + xyz[R_SHOULDER]) * 0.5
 
-    lat = (xyz[R_HIP] - xyz[L_HIP]) + (xyz[R_SHOULDER] - xyz[L_SHOULDER])
+    hip_w = float(np.clip((min(vis[L_HIP], vis[R_HIP]) - 0.3) / 0.4, 0.0, 1.0))
+    up = CAMERA_UP.copy()
+    lat = sh_lat / width
+    if hip_w > 0:
+        hip_up = sh_mid - (xyz[L_HIP] + xyz[R_HIP]) * 0.5
+        n = float(np.linalg.norm(hip_up))
+        if n > 1e-4:
+            up = hip_w * hip_up / n + (1.0 - hip_w) * up
+        hip_lat = xyz[R_HIP] - xyz[L_HIP]
+        n = float(np.linalg.norm(hip_lat))
+        if n > 1e-4:
+            lat = lat + hip_w * hip_lat / n
+    up = up / np.linalg.norm(up)
+
     lat = lat - np.dot(lat, up) * up
     n = float(np.linalg.norm(lat))
     if n < 1e-4:
@@ -148,15 +284,37 @@ def body_frame(xyz: np.ndarray):
     fwd = np.cross(up, lat)
     if np.dot(xyz[NOSE] - sh_mid, fwd) < 0:
         fwd = -fwd
-    return hip_mid, np.stack([lat, up, fwd]).astype(np.float32), torso
+    return np.stack([lat, up, fwd]).astype(np.float32), scale
 
 
-def extract_feature(xyz: np.ndarray, vis: np.ndarray):
-    """Returns (feature_dict, ok)."""
-    fr = body_frame(xyz)
+def empty_extras():
+    return {
+        "face": np.zeros(N_BLEND, np.float32), "fconf": np.zeros(1, np.float32),
+        "hands": np.zeros((N_HANDS, N_HAND_DIM), np.float32),
+        "hconf": np.zeros(N_HANDS, np.float32),
+    }
+
+
+def extract_feature(xyz, vis, face=None, hands=None):
+    """
+    Returns (feature_dict, ok).
+
+    face:  (N_BLEND,) expression scores from face_vector(), or None
+    hands: {slot: (N_HAND_DIM,) from hand_vector()}, slot 0 = left, 1 = right
+    xyz may be None when no body was detected (a face-only meme); the body
+    parts of the feature are then zero-confidence.
+    """
+    if xyz is None:
+        f = {"bones": np.zeros((N_BONES, 3), np.float32), "bconf": np.zeros(N_BONES, np.float32),
+             "anchors": np.zeros((N_HANDS, 3), np.float32), "aconf": np.zeros(N_HANDS, np.float32),
+             "contacts": np.zeros((N_HANDS, N_TARGETS), np.float32),
+             "cconf": np.zeros((N_HANDS, N_TARGETS), np.float32)}
+        f.update(_extras(face, hands))
+        return f, (face is not None or bool(hands))
+    fr = body_frame(xyz, vis)
     if fr is None:
-        return None, False
-    _, R, torso = fr
+        return extract_feature(None, None, face, hands)
+    R, torso = fr
     sh_mid = (xyz[L_SHOULDER] + xyz[R_SHOULDER]) * 0.5
 
     bones = np.zeros((N_BONES, 3), dtype=np.float32)
@@ -173,8 +331,8 @@ def extract_feature(xyz: np.ndarray, vis: np.ndarray):
         bones[i] = R @ (v / n)
         bconf[i] = min(c0, vis[e])
 
-    face = [(xyz[a] + xyz[b]) * 0.5 for a, b in FACE_TARGETS]
-    fconf = [min(vis[a], vis[b]) for a, b in FACE_TARGETS]
+    face_pts = [(xyz[a] + xyz[b]) * 0.5 for a, b in FACE_TARGETS]
+    face_conf = [min(vis[a], vis[b]) for a, b in FACE_TARGETS]
 
     anchors = np.zeros((N_HANDS, 3), dtype=np.float32)
     aconf = np.zeros(N_HANDS, dtype=np.float32)
@@ -190,19 +348,34 @@ def extract_feature(xyz: np.ndarray, vis: np.ndarray):
             anchors[h] = (R @ (hand - xyz[sh])) / reach
             aconf[h] = min(hconf, vis[sh], vis[el])
         for t in range(N_TARGETS):
-            d = float(np.linalg.norm(hand - face[t])) / torso
+            d = float(np.linalg.norm(hand - face_pts[t])) / torso
             contacts[h, t] = np.exp(-(d / CONTACT_RADIUS) ** 2)
-            cconf[h, t] = min(hconf, fconf[t])
+            cconf[h, t] = min(hconf, face_conf[t])
 
-    torso_conf = float(min(vis[L_HIP], vis[R_HIP], vis[L_SHOULDER], vis[R_SHOULDER]))
-    return {
+    # Shoulders only: the hips are often out of frame at a desk, and the frame
+    # no longer needs them. Leg bones still carry their own visibility.
+    torso_conf = float(min(vis[L_SHOULDER], vis[R_SHOULDER]))
+    f = {
         "bones": bones,
         "bconf": bconf * torso_conf,
         "anchors": anchors,
         "aconf": aconf * torso_conf,
         "contacts": contacts,
         "cconf": cconf * torso_conf,
-    }, True
+    }
+    f.update(_extras(face, hands))
+    return f, True
+
+
+def _extras(face, hands):
+    e = empty_extras()
+    if face is not None:
+        e["face"][:] = face
+        e["fconf"][0] = 1.0
+    for slot, v in (hands or {}).items():
+        e["hands"][slot] = v
+        e["hconf"][slot] = 1.0
+    return e
 
 
 def mirror_feature(f: dict) -> dict:
@@ -216,6 +389,8 @@ def mirror_feature(f: dict) -> dict:
         # face targets sit on the midline, so only the hands swap
         "contacts": f["contacts"][_MIRROR_HAND].copy(),
         "cconf": f["cconf"][_MIRROR_HAND].copy(),
+        "face": f["face"][_MIRROR_BLEND].copy(), "fconf": f["fconf"].copy(),
+        "hands": f["hands"][_MIRROR_HAND].copy(), "hconf": f["hconf"][_MIRROR_HAND].copy(),
     }
 
 
@@ -232,12 +407,20 @@ def average_features(fs):
         "bconf": BC.mean(axis=0).astype(np.float32),
         "anchors": mean("anchors"), "aconf": mean("aconf"),
         "contacts": mean("contacts"), "cconf": mean("cconf"),
+        "face": mean("face"), "fconf": mean("fconf"),
+        "hands": mean("hands"), "hconf": mean("hconf"),
     }
 
 
 def feature_evidence(f: dict) -> float:
-    """How much visible signal this observation carries."""
+    """How much visible body signal this observation carries."""
     return float((WEIGHTS * f["bconf"]).sum())
+
+
+def usable(f: dict) -> bool:
+    """Enough to match on: a visible body, or a face, or a hand."""
+    return (feature_evidence(f) >= MIN_TOTAL_WEIGHT or float(f["fconf"][0]) > 0.5
+            or float(f["hconf"].max()) > 0.5)
 
 
 # ---------------------------------------------------------------- serialize
@@ -246,18 +429,31 @@ def feature_to_json(f: dict) -> dict:
 
 
 def feature_from_json(d: dict) -> dict:
-    return {k: np.array(v, dtype=np.float32) for k, v in d.items()}
+    f = empty_extras()
+    f.update({k: np.array(v, dtype=np.float32) for k, v in d.items()})
+    return f
 
 
 # ---------------------------------------------------------------- matching
-def pose_distance(q: dict, r: dict) -> float:
+def pose_distance(q: dict, r: dict, use=("body",)) -> float:
     """
     Weighted RMS distance. 0 = identical. Roughly comparable in scale to the
     per-bone cosine distance of the worst-matching limb.
     Anything invisible in either pose contributes nothing.
+
+    `use` says what the library entry is about: "body", "face", "hands", or a
+    mix. Body always contributes, but only as light context (BODY_CONTEXT)
+    for a pure face or hand meme. Face and hands only count when asked for, so
+    your expression never gets in the way of a T-pose.
     """
+    body_w = 1.0 if "body" in use else BODY_CONTEXT
     wb = WEIGHTS * q["bconf"] * r["bconf"]
     db = 1.0 - np.sum(q["bones"] * r["bones"], axis=1)          # 0..2
+    # enough body visible in *both*: the overlap, not the product, of the two
+    # confidences (a product squares a 0.7-visible meme into "not there")
+    overlap = float((WEIGHTS * np.minimum(q["bconf"], r["bconf"])).sum())
+    if "body" in use and overlap < MIN_OVERLAP:
+        return float("inf")
 
     wa = ANCHOR_WEIGHTS * q["aconf"] * r["aconf"]
     da = np.linalg.norm(q["anchors"] - r["anchors"], axis=1) / ANCHOR_SCALE
@@ -267,28 +463,85 @@ def pose_distance(q: dict, r: dict) -> float:
     wc = q["cconf"] * r["cconf"] * np.maximum(q["contacts"], r["contacts"])
     dc = np.abs(q["contacts"] - r["contacts"])                  # 0..1
 
-    if float(wb.sum()) < MIN_TOTAL_WEIGHT:
+    total = body_w * float(BONE_MIX * wb.sum() + ANCHOR_MIX * wa.sum()
+                           + CONTACT_MIX * wc.sum())
+    num = body_w * (BONE_MIX * float((wb * db * db).sum())
+                    + ANCHOR_MIX * float((wa * da * da).sum())
+                    + CONTACT_MIX * float((wc * dc * dc).sum()))
+
+    if "face" in use:
+        if float(q["fconf"][0] * r["fconf"][0]) < 0.5:
+            return float("inf")          # a face meme needs a face
+        # an expression only counts where one of the two faces is showing it
+        wf = BLEND_WEIGHTS * np.maximum(np.maximum(q["face"], r["face"]) - FACE_FLOOR, 0)
+        df = np.abs(q["face"] - r["face"])
+        total += FACE_MIX * float(wf.sum())
+        num += FACE_MIX * float((wf * df * df).sum())
+        # The meme's signature: every expression it shows strongly (gaze
+        # included, at full weight) must be there in yours. The average above
+        # lets one shared feature carry the match -- a pucker you make while
+        # concentrating matched "pucker + eyes rolled up" -- so the biggest
+        # missing piece sets a floor on the distance.
+        sig = r["face"] >= SIGNATURE_LEVEL
+        if sig.any():
+            sig_miss = float(np.max(np.maximum(r["face"][sig] - q["face"][sig], 0)))
+        else:
+            sig_miss = 0.0
+    else:
+        sig_miss = 0.0
+
+    if "hands" in use:
+        hc = q["hconf"] * r["hconf"]
+        if float(hc.max()) < 0.5:
+            return float("inf")          # a hand meme needs at least one hand
+        for h in range(N_HANDS):
+            if hc[h] < 0.5:
+                continue
+            dh = np.abs(q["hands"][h] - r["hands"][h]) / HAND_DIM_RANGE
+            total += HAND_MIX * float(HAND_DIM_WEIGHTS.sum())
+            num += HAND_MIX * float((HAND_DIM_WEIGHTS * dh * dh).sum())
+
+    if total < 1e-6:
         return float("inf")
-    total = float(BONE_MIX * wb.sum() + ANCHOR_MIX * wa.sum() + CONTACT_MIX * wc.sum())
-    num = (BONE_MIX * float((wb * db * db).sum())
-           + ANCHOR_MIX * float((wa * da * da).sum())
-           + CONTACT_MIX * float((wc * dc * dc).sum()))
-    return float(np.sqrt(num / total))
+    return max(float(np.sqrt(num / total)), SIGNATURE_MIX * sig_miss)
 
 
-def best_distance(q: dict, r: dict, allow_mirror: bool = True) -> float:
-    d = pose_distance(q, r)
+def best_distance(q: dict, r: dict, allow_mirror: bool = True, use=("body",)) -> float:
+    d = pose_distance(q, r, use)
     if allow_mirror:
-        d = min(d, pose_distance(mirror_feature(q), r))
+        d = min(d, pose_distance(mirror_feature(q), r, use))
     return d
 
 
+# Accept a match below THRESHOLD, and only if it beats the runner-up by MARGIN.
+# Both come from sweeping test_separability.py; see the README.
+THRESHOLD = 0.40
+MARGIN = 0.05
+# When a body-only meme and a meme that also checks your hands or face fit
+# equally well (pointing vs finger guns: same arm), the more specific one wins
+# by this much per extra thing it checks -- the body-only meme simply can't see
+# the difference. Hidden entries get no bonus.
+SPECIFICITY_BONUS = 0.05
+
+
 def rank(q: dict, entries):
-    """entries: dicts with 'feat' and optional 'allow_mirror'.
-    Returns [(index, distance), ...] sorted ascending."""
-    out = [
-        (i, best_distance(q, e["feat"], e.get("allow_mirror", True)))
-        for i, e in enumerate(entries)
-    ]
+    """entries: dicts with 'feat' and optional 'allow_mirror', 'use', 'hidden'.
+    Returns [(index, score), ...] sorted ascending, where score is the
+    distance minus any specificity bonus."""
+    out = []
+    q_body = feature_evidence(q) >= MIN_TOTAL_WEIGHT
+    for i, e in enumerate(entries):
+        use = e.get("use") or ("body",)
+        if e.get("hidden") and "body" in use and feature_evidence(e["feat"]) < MIN_TOTAL_WEIGHT:
+            # a `neutral` recorded sitting close to the camera has no body in it:
+            # it can vouch for a resting face, but not for a body it never saw
+            if q_body:
+                out.append((i, float("inf")))
+                continue
+            use = tuple(u for u in use if u != "body") or ("face",)
+        d = best_distance(q, e["feat"], e.get("allow_mirror", True), use)
+        if not e.get("hidden"):
+            d -= SPECIFICITY_BONUS * sum(1 for m in ("face", "hands") if m in use)
+        out.append((i, d))
     out.sort(key=lambda t: t[1])
     return out
